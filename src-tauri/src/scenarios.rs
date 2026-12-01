@@ -1,0 +1,1093 @@
+use serde::{Deserialize, Serialize};
+use std::time::Instant;
+
+/// Metadata definition for each scenario rule.
+/// To add a future scenario (e.g. fill ID 1 or add ID 17+), register it here
+/// and add its evaluation rule inside `ScenarioEngine::evaluate`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScenarioDef {
+    pub id: i32,
+    pub code: String,
+    pub title: String,
+    pub description: String,
+    pub category: String,
+    pub triggers_alert: bool,
+    pub is_active: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DetectedEvent {
+    pub scenario_id: i32,
+    pub title: String,
+    pub details: String,
+    pub triggers_alert: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct EngineSnapshot {
+    pub vertical_streak: usize,
+    pub vertical_type: String,
+    pub vert2_sets: usize,
+    pub vert2_remaining_secs: u64,
+    pub vert3_sets: usize,
+    pub vert3_remaining_secs: u64,
+    pub horizontal_chop: usize,
+    pub after_t_armed: bool,
+    pub last_cell: String,
+    pub events: Vec<DetectedEvent>,
+}
+
+pub fn all_definitions() -> Vec<ScenarioDef> {
+    vec![
+        ScenarioDef {
+            id: 1,
+            code: "RESERVED_1".into(),
+            title: "Reserved Slot (Empty)".into(),
+            description: "Reserved empty scenario ID for future rules.".into(),
+            category: "Reserved".into(),
+            triggers_alert: false,
+            is_active: false,
+        },
+        ScenarioDef {
+            id: 2,
+            code: "VERT2_SETS_3".into(),
+            title: "3 Sets of 2-Verticals (50s)".into(),
+            description: "3 consecutive alternating 2-vertical columns (BB-SS-BB or SS-BB-SS) within 50s gap.".into(),
+            category: "Double Verticals".into(),
+            triggers_alert: true,
+            is_active: true,
+        },
+        ScenarioDef {
+            id: 3,
+            code: "HORIZ_CHOP_4".into(),
+            title: "Horizontal Chop 4".into(),
+            description: "Strict alternating single-token horizontal chop reaches 4 (B-S-B-S / S-B-S-B).".into(),
+            category: "Horizontal Chop".into(),
+            triggers_alert: true,
+            is_active: true,
+        },
+        ScenarioDef {
+            id: 4,
+            code: "HORIZ_CHOP_5_PLUS".into(),
+            title: "Horizontal Chop 5+ Continuation".into(),
+            description: "Active horizontal chop continues to 5, 6 or more single tokens.".into(),
+            category: "Horizontal Chop".into(),
+            triggers_alert: false,
+            is_active: true,
+        },
+        ScenarioDef {
+            id: 5,
+            code: "CHOP_BREAK_2".into(),
+            title: "Chop Break with 2 Down".into(),
+            description: "Horizontal chop (4+) breaks downward with exactly 2 vertical cells.".into(),
+            category: "Chop Break".into(),
+            triggers_alert: false,
+            is_active: true,
+        },
+        ScenarioDef {
+            id: 6,
+            code: "CHOP_BREAK_3".into(),
+            title: "Chop Break with 3 Down".into(),
+            description: "Horizontal chop (4+) breaks downward with exactly 3 vertical cells.".into(),
+            category: "Chop Break".into(),
+            triggers_alert: false,
+            is_active: true,
+        },
+        ScenarioDef {
+            id: 7,
+            code: "POST_BREAK_NEXT_1".into(),
+            title: "Post-Break Next Column = 1".into(),
+            description: "Column immediately following a chop break ends with height 1.".into(),
+            category: "Post-Break".into(),
+            triggers_alert: false,
+            is_active: true,
+        },
+        ScenarioDef {
+            id: 8,
+            code: "POST_BREAK_NEXT_2".into(),
+            title: "Post-Break Next Column = 2".into(),
+            description: "Column immediately following a chop break ends with height 2.".into(),
+            category: "Post-Break".into(),
+            triggers_alert: false,
+            is_active: true,
+        },
+        ScenarioDef {
+            id: 9,
+            code: "VERT3_SETS_3".into(),
+            title: "3 Sets of 3-Verticals (50s)".into(),
+            description: "3 sets of 3-vertical streaks detected within 50s gap.".into(),
+            category: "Triple Verticals".into(),
+            triggers_alert: true,
+            is_active: true,
+        },
+        ScenarioDef {
+            id: 10,
+            code: "VERT3_SETS_4".into(),
+            title: "4 Sets of 3-Verticals (50s)".into(),
+            description: "4th set of 3-vertical streak continues within 50s gap.".into(),
+            category: "Triple Verticals".into(),
+            triggers_alert: false,
+            is_active: true,
+        },
+        ScenarioDef {
+            id: 11,
+            code: "VERT_STREAK_4".into(),
+            title: "4 Vertical Streak".into(),
+            description: "4 consecutive vertical BIG or SMALL cells in a single column.".into(),
+            category: "Vertical Streak".into(),
+            triggers_alert: true,
+            is_active: true,
+        },
+        ScenarioDef {
+            id: 12,
+            code: "VERT_STREAK_5_PLUS".into(),
+            title: "Vertical Streak 5+ Continuation".into(),
+            description: "Vertical streak continues past 4 (5 or 6 vertical cells).".into(),
+            category: "Vertical Streak".into(),
+            triggers_alert: false,
+            is_active: true,
+        },
+        ScenarioDef {
+            id: 13,
+            code: "AFTER_T_VERT_3".into(),
+            title: "After Triple (T) -> 3 Verticals".into(),
+            description: "After a Triple (T) lands, the next B or S vertical run hits 3.".into(),
+            category: "After Triple (T)".into(),
+            triggers_alert: true,
+            is_active: true,
+        },
+        ScenarioDef {
+            id: 14,
+            code: "AFTER_T_VERT_4".into(),
+            title: "After Triple (T) -> 4 Verticals".into(),
+            description: "After a Triple (T) lands, the next B or S vertical run hits 4.".into(),
+            category: "After Triple (T)".into(),
+            triggers_alert: false,
+            is_active: true,
+        },
+        ScenarioDef {
+            id: 15,
+            code: "AFTER_T_VERT_5".into(),
+            title: "After Triple (T) -> 5 Verticals".into(),
+            description: "After a Triple (T) lands, the next B or S vertical run hits 5.".into(),
+            category: "After Triple (T)".into(),
+            triggers_alert: false,
+            is_active: true,
+        },
+        ScenarioDef {
+            id: 16,
+            code: "AFTER_T_VERT_6".into(),
+            title: "After Triple (T) -> 6 Verticals".into(),
+            description: "After a Triple (T) lands, the next B or S vertical run hits 6.".into(),
+            category: "After Triple (T)".into(),
+            triggers_alert: false,
+            is_active: true,
+        },
+    ]
+}
+
+pub fn scenario_meta(id: i32) -> Option<ScenarioDef> {
+    all_definitions().into_iter().find(|s| s.id == id)
+}
+
+#[derive(Debug, Clone)]
+enum ChopState {
+    Idle,
+    ActiveChop {
+        max_len: usize,
+    },
+    BreakingCol {
+        chop_len: usize,
+        break_depth: usize,
+        break_char: char,
+    },
+    PostBreakCol {
+        break_depth: usize,
+        next_depth: usize,
+        next_char: char,
+    },
+}
+
+#[derive(Debug, Clone)]
+enum AfterTState {
+    Idle,
+    Armed,
+    Tracking { side: char, logged_depth: usize },
+}
+
+pub struct ScenarioEngine {
+    initialized: bool,
+    prev_grid: Vec<[char; 6]>,
+    empty_frames_streak: usize,
+
+    // Scenario 2: 3 sets of 2-verticals within 50s
+    vert2_sets: usize,
+    vert2_last_time: Option<Instant>,
+    vert2_counted_this_col: bool,
+    vert2_last_type: Option<char>,
+
+    // Scenarios 3..8: Horizontal chop & break tracking
+    chop_state: ChopState,
+
+    // Scenarios 9..10: 3-vertical sets within 50s
+    vert3_sets: usize,
+    vert3_last_time: Option<Instant>,
+    vert3_counted_this_col: bool,
+
+    // Scenarios 11..12: Vertical streak 4 & continuation
+    vert_logged_depth: usize,
+
+    // Scenarios 13..16: After T -> 3, 4, 5, 6 verticals
+    after_t: AfterTState,
+}
+
+impl ScenarioEngine {
+    pub fn new(cols: usize) -> Self {
+        Self {
+            initialized: false,
+            prev_grid: vec![['E'; 6]; cols],
+            empty_frames_streak: 0,
+            vert2_sets: 0,
+            vert2_last_time: None,
+            vert2_counted_this_col: false,
+            vert2_last_type: None,
+            chop_state: ChopState::Idle,
+            vert3_sets: 0,
+            vert3_last_time: None,
+            vert3_counted_this_col: false,
+            vert_logged_depth: 0,
+            after_t: AfterTState::Idle,
+        }
+    }
+
+    pub fn expire_timers(&mut self, now: Instant) {
+        if let Some(t) = self.vert2_last_time {
+            if now.saturating_duration_since(t).as_secs() > 50 {
+                self.vert2_sets = 0;
+                self.vert2_last_time = None;
+                self.vert2_last_type = None;
+            }
+        }
+        if let Some(t) = self.vert3_last_time {
+            if now.saturating_duration_since(t).as_secs() > 50 {
+                self.vert3_sets = 0;
+                self.vert3_last_time = None;
+            }
+        }
+    }
+
+    pub fn vert2_remaining(&self, now: Instant) -> u64 {
+        match self.vert2_last_time {
+            Some(t) => 50u64.saturating_sub(now.saturating_duration_since(t).as_secs()),
+            None => 0,
+        }
+    }
+
+    pub fn vert3_remaining(&self, now: Instant) -> u64 {
+        match self.vert3_last_time {
+            Some(t) => 50u64.saturating_sub(now.saturating_duration_since(t).as_secs()),
+            None => 0,
+        }
+    }
+
+    pub fn evaluate(&mut self, grid: &[[char; 6]], now: Instant) -> EngineSnapshot {
+        self.expire_timers(now);
+
+        let lc = last_non_empty_col(grid);
+
+        // Guard against transient occlusions (e.g., overlay popup/animation making board empty for 1 frame)
+        if lc.is_none() && last_non_empty_col(&self.prev_grid).is_some() {
+            self.empty_frames_streak += 1;
+            if self.empty_frames_streak < 4 {
+                return self.current_status(&self.prev_grid, now, Vec::new());
+            } else {
+                // Genuine shoe reset
+                self.reset_trackers();
+                self.prev_grid = grid.to_vec();
+                return self.current_status(grid, now, Vec::new());
+            }
+        }
+        self.empty_frames_streak = 0;
+
+        // First capture establishes baseline without emitting historical alerts
+        if !self.initialized {
+            self.initialized = true;
+            self.prev_grid = grid.to_vec();
+            return self.current_status(grid, now, Vec::new());
+        }
+
+        if grid == self.prev_grid.as_slice() {
+            return self.current_status(grid, now, Vec::new());
+        }
+
+        let prev_lc = last_non_empty_col(&self.prev_grid);
+        let mut events: Vec<DetectedEvent> = Vec::new();
+
+        if let Some(curr_lc) = lc {
+            let (curr_total_depth, last_cell_char) = col_depth_and_last(&grid[curr_lc]);
+            let (curr_v_streak, curr_top_char) = col_bs_streak(&grid[curr_lc]);
+            let h_chop = compute_horizontal_chop(grid, curr_lc);
+
+            let (prev_total_depth, prev_top_char) = match prev_lc {
+                Some(plc) => {
+                    let (d, _) = col_depth_and_last(&self.prev_grid[plc]);
+                    (d, self.prev_grid[plc][0])
+                }
+                None => (0, 'E'),
+            };
+
+            let is_shifted_left = prev_lc == Some(grid.len() - 1)
+                && curr_lc == grid.len() - 1
+                && grid.len() >= 2
+                && grid[curr_lc - 1] == self.prev_grid[curr_lc]
+                && (grid[curr_lc] != self.prev_grid[curr_lc]);
+
+            let new_column_started = match prev_lc {
+                None => true,
+                Some(plc) => {
+                    curr_lc > plc
+                        || is_shifted_left
+                        || (curr_lc == plc
+                            && (grid[curr_lc][0] != prev_top_char
+                                || curr_total_depth < prev_total_depth))
+                }
+            };
+
+            let same_column_grew = !new_column_started
+                && prev_lc == Some(curr_lc)
+                && curr_total_depth > prev_total_depth;
+
+            if new_column_started || same_column_grew {
+                // Determine finished previous column stats when a new column starts
+                let finished_prev_col: Option<[char; 6]> = if new_column_started {
+                    if is_shifted_left && curr_lc >= 1 {
+                        Some(grid[curr_lc - 1])
+                    } else if let Some(plc) = prev_lc {
+                        if curr_lc > plc {
+                            Some(grid[plc])
+                        } else {
+                            Some(self.prev_grid[plc])
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+
+                // ----------------------------------------------------------
+                // 1. Handle New Column Transition Cleanup / Finalizations
+                // ----------------------------------------------------------
+                if new_column_started {
+                    self.vert2_counted_this_col = false;
+                    self.vert3_counted_this_col = false;
+                    self.vert_logged_depth = 0;
+
+                    // Scenario 2 chain check: previous column must have ended at exact depth 2
+                    if self.vert2_sets > 0 {
+                        if let Some(fcol) = finished_prev_col {
+                            let (fd, _) = col_bs_streak(&fcol);
+                            if fd != 2 {
+                                self.vert2_sets = 0;
+                                self.vert2_last_time = None;
+                                self.vert2_last_type = None;
+                            }
+                        }
+                    }
+
+                    // Finalize Chop BreakingCol (Scenarios 5 & 6) or PostBreakCol (Scenarios 7 & 8)
+                    let prev_chop_state = std::mem::replace(&mut self.chop_state, ChopState::Idle);
+                    match prev_chop_state {
+                        ChopState::BreakingCol {
+                            chop_len,
+                            break_depth,
+                            break_char,
+                        } => {
+                            // Confirm final break depth from the finished column if available
+                            let final_depth = finished_prev_col
+                                .map(|c| col_bs_streak(&c).0)
+                                .unwrap_or(break_depth)
+                                .max(break_depth);
+
+                            if final_depth == 2 {
+                                push_event(
+                                    &mut events,
+                                    5,
+                                    format!(
+                                        "Chop ({}) broke with 2 down ({}{})",
+                                        chop_len, break_char, break_char
+                                    ),
+                                );
+                            } else if final_depth == 3 {
+                                push_event(
+                                    &mut events,
+                                    6,
+                                    format!(
+                                        "Chop ({}) broke with 3 down ({}{}{})",
+                                        chop_len, break_char, break_char, break_char
+                                    ),
+                                );
+                            }
+
+                            if curr_top_char == 'B' || curr_top_char == 'S' {
+                                self.chop_state = ChopState::PostBreakCol {
+                                    break_depth: final_depth,
+                                    next_depth: curr_v_streak.max(1),
+                                    next_char: curr_top_char,
+                                };
+                            }
+                        }
+                        ChopState::PostBreakCol {
+                            break_depth,
+                            next_depth,
+                            next_char,
+                        } => {
+                            let final_next = finished_prev_col
+                                .map(|c| col_bs_streak(&c).0)
+                                .unwrap_or(next_depth)
+                                .max(next_depth);
+
+                            if final_next == 1 {
+                                push_event(
+                                    &mut events,
+                                    7,
+                                    format!(
+                                        "Post-break next col = 1 ({}) after {}-down break",
+                                        next_char, break_depth
+                                    ),
+                                );
+                            } else if final_next == 2 {
+                                push_event(
+                                    &mut events,
+                                    8,
+                                    format!(
+                                        "Post-break next col = 2 ({}{}) after {}-down break",
+                                        next_char, next_char, break_depth
+                                    ),
+                                );
+                            }
+                            self.chop_state = ChopState::Idle;
+                        }
+                        ChopState::ActiveChop { max_len } => {
+                            // Still in active chop if h_chop stayed >= 4 (handled below)
+                            self.chop_state = ChopState::ActiveChop { max_len };
+                        }
+                        ChopState::Idle => {}
+                    }
+
+                    // If After-T was already tracking a column, starting a new column ends it
+                    if matches!(self.after_t, AfterTState::Tracking { .. }) {
+                        self.after_t = AfterTState::Idle;
+                    }
+                }
+
+                // ----------------------------------------------------------
+                // 2. Scenario 2: 3 Sets of 2-Verticals (50s gap)
+                // ----------------------------------------------------------
+                if (curr_top_char == 'B' || curr_top_char == 'S')
+                    && curr_v_streak == 2
+                    && !self.vert2_counted_this_col
+                {
+                    self.vert2_counted_this_col = true;
+                    let within_50s = self
+                        .vert2_last_time
+                        .map(|t| now.saturating_duration_since(t).as_secs() <= 50)
+                        .unwrap_or(false);
+                    let alternating = self
+                        .vert2_last_type
+                        .map(|prev_t| prev_t != curr_top_char)
+                        .unwrap_or(true);
+
+                    if within_50s && alternating {
+                        self.vert2_sets += 1;
+                    } else {
+                        self.vert2_sets = 1;
+                    }
+
+                    self.vert2_last_type = Some(curr_top_char);
+                    self.vert2_last_time = Some(now);
+
+                    if self.vert2_sets >= 3 {
+                        let label = side_label(curr_top_char);
+                        push_event(
+                            &mut events,
+                            2,
+                            format!("3x Double-Vertical Sets (50s) — ended on {}x2", label),
+                        );
+                        self.vert2_sets = 0;
+                        self.vert2_last_time = None;
+                        self.vert2_last_type = None;
+                    }
+                } else if curr_v_streak >= 3 {
+                    // 3rd vertical drop invalidates double-vertical chain
+                    self.vert2_sets = 0;
+                    self.vert2_last_time = None;
+                    self.vert2_last_type = None;
+                }
+
+                // ----------------------------------------------------------
+                // 3. Scenarios 3 & 4 & Chop Break Detection
+                // ----------------------------------------------------------
+                if h_chop >= 4 {
+                    match &mut self.chop_state {
+                        ChopState::ActiveChop { max_len } => {
+                            if h_chop > *max_len {
+                                *max_len = h_chop;
+                                push_event(
+                                    &mut events,
+                                    4,
+                                    format!(
+                                        "{}x Horizontal Chop Continuation (last: {})",
+                                        h_chop,
+                                        side_label(curr_top_char)
+                                    ),
+                                );
+                            }
+                        }
+                        _ => {
+                            push_event(
+                                &mut events,
+                                3,
+                                format!(
+                                    "{}x Strict Horizontal Chop (last: {})",
+                                    h_chop,
+                                    side_label(curr_top_char)
+                                ),
+                            );
+                            self.chop_state = ChopState::ActiveChop { max_len: h_chop };
+                        }
+                    }
+                } else {
+                    match &mut self.chop_state {
+                        ChopState::ActiveChop { max_len } => {
+                            if !new_column_started
+                                && curr_v_streak >= 2
+                                && (curr_top_char == 'B' || curr_top_char == 'S')
+                            {
+                                // Chop broke vertically downward in the current column!
+                                let cl = *max_len;
+                                self.chop_state = ChopState::BreakingCol {
+                                    chop_len: cl,
+                                    break_depth: curr_v_streak,
+                                    break_char: curr_top_char,
+                                };
+                            } else {
+                                // Broke via Triple or non-vertical interruption
+                                self.chop_state = ChopState::Idle;
+                            }
+                        }
+                        ChopState::BreakingCol { break_depth, .. } => {
+                            if curr_v_streak > *break_depth {
+                                *break_depth = curr_v_streak;
+                            }
+                        }
+                        ChopState::PostBreakCol { next_depth, .. } => {
+                            if curr_v_streak > *next_depth {
+                                *next_depth = curr_v_streak;
+                            }
+                        }
+                        ChopState::Idle => {}
+                    }
+                }
+
+                // ----------------------------------------------------------
+                // 4. Scenarios 9 & 10: 3-Vertical Sets (3 sets alert, 4th history)
+                // ----------------------------------------------------------
+                if (curr_top_char == 'B' || curr_top_char == 'S')
+                    && curr_v_streak == 3
+                    && !self.vert3_counted_this_col
+                {
+                    self.vert3_counted_this_col = true;
+                    let within_50s = self
+                        .vert3_last_time
+                        .map(|t| now.saturating_duration_since(t).as_secs() <= 50)
+                        .unwrap_or(false);
+
+                    if within_50s {
+                        self.vert3_sets += 1;
+                    } else {
+                        self.vert3_sets = 1;
+                    }
+                    self.vert3_last_time = Some(now);
+
+                    if self.vert3_sets == 3 {
+                        push_event(
+                            &mut events,
+                            9,
+                            format!(
+                                "3x Vertical-3 Sets (50s) — ended on {}x3",
+                                side_label(curr_top_char)
+                            ),
+                        );
+                    } else if self.vert3_sets >= 4 {
+                        push_event(
+                            &mut events,
+                            10,
+                            format!(
+                                "4x Vertical-3 Sets (50s) — ended on {}x3",
+                                side_label(curr_top_char)
+                            ),
+                        );
+                        self.vert3_sets = 0;
+                        self.vert3_last_time = None;
+                    }
+                } else if curr_v_streak >= 4 {
+                    self.vert3_sets = 0;
+                    self.vert3_last_time = None;
+                }
+
+                // ----------------------------------------------------------
+                // 5. Scenarios 11 & 12: Vertical 4 Streak & 5+ Continuation
+                // ----------------------------------------------------------
+                if (curr_top_char == 'B' || curr_top_char == 'S') && curr_v_streak >= 4 {
+                    if curr_v_streak == 4 && self.vert_logged_depth < 4 {
+                        self.vert_logged_depth = 4;
+                        push_event(
+                            &mut events,
+                            11,
+                            format!("4x Vertical {} Streak!", side_label(curr_top_char)),
+                        );
+                    } else if curr_v_streak >= 5 && curr_v_streak > self.vert_logged_depth {
+                        self.vert_logged_depth = curr_v_streak;
+                        push_event(
+                            &mut events,
+                            12,
+                            format!(
+                                "{}x Vertical {} Continuation",
+                                curr_v_streak,
+                                side_label(curr_top_char)
+                            ),
+                        );
+                    }
+                }
+
+                // ----------------------------------------------------------
+                // 6. Scenarios 13, 14, 15, 16: After Triple (T) -> 3, 4, 5, 6 Verticals
+                // ----------------------------------------------------------
+                if last_cell_char == 'T' {
+                    self.after_t = AfterTState::Armed;
+                } else if last_cell_char == 'B' || last_cell_char == 'S' {
+                    if matches!(self.after_t, AfterTState::Armed) {
+                        self.after_t = AfterTState::Tracking {
+                            side: last_cell_char,
+                            logged_depth: 0,
+                        };
+                    }
+
+                    if let AfterTState::Tracking {
+                        side,
+                        ref mut logged_depth,
+                    } = self.after_t
+                    {
+                        if last_cell_char != side {
+                            self.after_t = AfterTState::Idle;
+                        } else {
+                            let run_len = trailing_vertical_run(&grid[curr_lc], side);
+                            if run_len >= 3 && *logged_depth < 3 {
+                                *logged_depth = 3;
+                                push_event(
+                                    &mut events,
+                                    13,
+                                    format!("After Triple (T) -> 3x Vertical {}!", side_label(side)),
+                                );
+                            }
+                            if run_len >= 4 && *logged_depth < 4 {
+                                *logged_depth = 4;
+                                push_event(
+                                    &mut events,
+                                    14,
+                                    format!("After Triple (T) -> 4x Vertical {}", side_label(side)),
+                                );
+                            }
+                            if run_len >= 5 && *logged_depth < 5 {
+                                *logged_depth = 5;
+                                push_event(
+                                    &mut events,
+                                    15,
+                                    format!("After Triple (T) -> 5x Vertical {}", side_label(side)),
+                                );
+                            }
+                            if run_len >= 6 && *logged_depth < 6 {
+                                *logged_depth = 6;
+                                push_event(
+                                    &mut events,
+                                    16,
+                                    format!("After Triple (T) -> 6x Vertical {}", side_label(side)),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        self.prev_grid = grid.to_vec();
+        self.current_status(grid, now, events)
+    }
+
+    fn reset_trackers(&mut self) {
+        self.vert2_sets = 0;
+        self.vert2_last_time = None;
+        self.vert2_counted_this_col = false;
+        self.vert2_last_type = None;
+        self.chop_state = ChopState::Idle;
+        self.vert3_sets = 0;
+        self.vert3_last_time = None;
+        self.vert3_counted_this_col = false;
+        self.vert_logged_depth = 0;
+        self.after_t = AfterTState::Idle;
+    }
+
+    fn current_status(
+        &self,
+        grid: &[[char; 6]],
+        now: Instant,
+        events: Vec<DetectedEvent>,
+    ) -> EngineSnapshot {
+        let mut vertical_streak = 0;
+        let mut vertical_type = String::from("-");
+        let mut horizontal_chop = 0;
+        let mut last_cell = String::from("-");
+
+        if let Some(lc) = last_non_empty_col(grid) {
+            let (_, last_ch) = col_depth_and_last(&grid[lc]);
+            last_cell = last_ch.to_string();
+            let (vs, top_ch) = col_bs_streak(&grid[lc]);
+            vertical_streak = vs;
+            if top_ch == 'B' || top_ch == 'S' {
+                vertical_type = top_ch.to_string();
+            }
+            horizontal_chop = compute_horizontal_chop(grid, lc);
+        }
+
+        EngineSnapshot {
+            vertical_streak,
+            vertical_type,
+            vert2_sets: self.vert2_sets,
+            vert2_remaining_secs: self.vert2_remaining(now),
+            vert3_sets: self.vert3_sets,
+            vert3_remaining_secs: self.vert3_remaining(now),
+            horizontal_chop,
+            after_t_armed: !matches!(self.after_t, AfterTState::Idle),
+            last_cell,
+            events,
+        }
+    }
+}
+
+fn push_event(events: &mut Vec<DetectedEvent>, id: i32, details: String) {
+    if let Some(def) = scenario_meta(id) {
+        events.push(DetectedEvent {
+            scenario_id: def.id,
+            title: def.title,
+            details,
+            triggers_alert: def.triggers_alert,
+        });
+    }
+}
+
+fn side_label(ch: char) -> &'static str {
+    match ch {
+        'B' => "BIG",
+        'S' => "SMALL",
+        'T' => "TRIPLE",
+        _ => "-",
+    }
+}
+
+fn last_non_empty_col(grid: &[[char; 6]]) -> Option<usize> {
+    for c in (0..grid.len()).rev() {
+        if grid[c][0] != 'E' {
+            return Some(c);
+        }
+    }
+    None
+}
+
+fn col_depth_and_last(col: &[char; 6]) -> (usize, char) {
+    let mut depth = 0;
+    let mut last = 'E';
+    for r in 0..6 {
+        if col[r] != 'E' {
+            depth = r + 1;
+            last = col[r];
+        }
+    }
+    (depth, last)
+}
+
+fn col_bs_streak(col: &[char; 6]) -> (usize, char) {
+    let top = col[0];
+    if top != 'B' && top != 'S' {
+        return (0, top);
+    }
+    let mut count = 0;
+    for r in 0..6 {
+        if col[r] == top {
+            count += 1;
+        } else {
+            break;
+        }
+    }
+    (count, top)
+}
+
+fn trailing_vertical_run(col: &[char; 6], target: char) -> usize {
+    let mut bottom = None;
+    for r in (0..6).rev() {
+        if col[r] != 'E' {
+            bottom = Some(r);
+            break;
+        }
+    }
+    let Some(mut idx) = bottom else {
+        return 0;
+    };
+    let mut count = 0;
+    loop {
+        if col[idx] == target {
+            count += 1;
+        } else {
+            break;
+        }
+        if idx == 0 {
+            break;
+        }
+        idx -= 1;
+    }
+    count
+}
+
+fn compute_horizontal_chop(grid: &[[char; 6]], lc: usize) -> usize {
+    let mut chop_count = 0;
+    let mut expected: Option<char> = None;
+
+    for c in (0..=lc).rev() {
+        let r0 = grid[c][0];
+        let r1 = grid[c][1];
+        if (r0 != 'B' && r0 != 'S') || r1 != 'E' {
+            break;
+        }
+        if let Some(exp) = expected {
+            if r0 == exp {
+                chop_count += 1;
+                expected = Some(if r0 == 'B' { 'S' } else { 'B' });
+            } else {
+                break;
+            }
+        } else {
+            chop_count = 1;
+            expected = Some(if r0 == 'B' { 'S' } else { 'B' });
+        }
+    }
+    chop_count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn empty_grid(cols: usize) -> Vec<[char; 6]> {
+        vec![['E'; 6]; cols]
+    }
+
+    #[test]
+    fn scenario_2_three_double_vertical_sets_within_50s() {
+        let mut engine = ScenarioEngine::new(19);
+        let t0 = Instant::now();
+        let mut g = empty_grid(19);
+        engine.evaluate(&g, t0); // init empty
+
+        // Col 0: B, B
+        g[0][0] = 'B';
+        engine.evaluate(&g, t0 + Duration::from_secs(1));
+        g[0][1] = 'B';
+        let s = engine.evaluate(&g, t0 + Duration::from_secs(2));
+        assert_eq!(s.vert2_sets, 1);
+        assert!(s.events.is_empty());
+
+        // Col 1: S, S (within 50s)
+        g[1][0] = 'S';
+        engine.evaluate(&g, t0 + Duration::from_secs(10));
+        g[1][1] = 'S';
+        let s = engine.evaluate(&g, t0 + Duration::from_secs(12));
+        assert_eq!(s.vert2_sets, 2);
+        assert!(s.events.is_empty());
+
+        // Col 2: B, B (within 50s -> triggers Scenario 2!)
+        g[2][0] = 'B';
+        engine.evaluate(&g, t0 + Duration::from_secs(20));
+        g[2][1] = 'B';
+        let s = engine.evaluate(&g, t0 + Duration::from_secs(22));
+        assert!(s.events.iter().any(|e| e.scenario_id == 2 && e.triggers_alert));
+    }
+
+    #[test]
+    fn scenarios_3_4_5_7_chop_continuation_break2_next1() {
+        let mut engine = ScenarioEngine::new(18);
+        let t0 = Instant::now();
+        let mut g = empty_grid(18);
+        engine.evaluate(&g, t0);
+
+        // B, S, B, S -> Scenario 3 (Alert)
+        g[0][0] = 'B';
+        engine.evaluate(&g, t0 + Duration::from_secs(1));
+        g[1][0] = 'S';
+        engine.evaluate(&g, t0 + Duration::from_secs(2));
+        g[2][0] = 'B';
+        engine.evaluate(&g, t0 + Duration::from_secs(3));
+        g[3][0] = 'S';
+        let s3 = engine.evaluate(&g, t0 + Duration::from_secs(4));
+        assert!(s3.events.iter().any(|e| e.scenario_id == 3 && e.triggers_alert));
+
+        // 5th chop -> Scenario 4 (History only)
+        g[4][0] = 'B';
+        let s4 = engine.evaluate(&g, t0 + Duration::from_secs(5));
+        assert!(s4.events.iter().any(|e| e.scenario_id == 4 && !e.triggers_alert));
+
+        // Break with 2 down on col 4 (B, B)
+        g[4][1] = 'B';
+        let sb = engine.evaluate(&g, t0 + Duration::from_secs(6));
+        assert!(sb.events.is_empty()); // waits to confirm it's 2 and not 3
+
+        // Next col 5 starts with S -> confirms Scenario 5 (break 2)
+        g[5][0] = 'S';
+        let s5 = engine.evaluate(&g, t0 + Duration::from_secs(7));
+        assert!(s5.events.iter().any(|e| e.scenario_id == 5 && !e.triggers_alert));
+
+        // Col 6 starts with B -> confirms Col 5 had depth 1 -> Scenario 7!
+        g[6][0] = 'B';
+        let s7 = engine.evaluate(&g, t0 + Duration::from_secs(8));
+        assert!(s7.events.iter().any(|e| e.scenario_id == 7 && !e.triggers_alert));
+    }
+
+    #[test]
+    fn scenarios_6_and_8_chop_break3_and_next2() {
+        let mut engine = ScenarioEngine::new(19);
+        let t0 = Instant::now();
+        let mut g = empty_grid(19);
+        engine.evaluate(&g, t0);
+
+        for (i, ch) in ['S', 'B', 'S', 'B'].iter().enumerate() {
+            g[i][0] = *ch;
+            engine.evaluate(&g, t0 + Duration::from_secs(i as u64 + 1));
+        }
+
+        // Break with 3 down on col 3 (B, B, B)
+        g[3][1] = 'B';
+        engine.evaluate(&g, t0 + Duration::from_secs(5));
+        g[3][2] = 'B';
+        engine.evaluate(&g, t0 + Duration::from_secs(6));
+
+        // Col 4 starts with S -> confirms Scenario 6 (break 3, NOT 5!)
+        g[4][0] = 'S';
+        let s6 = engine.evaluate(&g, t0 + Duration::from_secs(7));
+        assert!(s6.events.iter().any(|e| e.scenario_id == 6 && !e.triggers_alert));
+        assert!(!s6.events.iter().any(|e| e.scenario_id == 5));
+
+        // Col 4 gets second S
+        g[4][1] = 'S';
+        engine.evaluate(&g, t0 + Duration::from_secs(8));
+
+        // Col 5 starts with B -> confirms Col 4 had depth 2 -> Scenario 8!
+        g[5][0] = 'B';
+        let s8 = engine.evaluate(&g, t0 + Duration::from_secs(9));
+        assert!(s8.events.iter().any(|e| e.scenario_id == 8 && !e.triggers_alert));
+    }
+
+    #[test]
+    fn scenarios_9_and_10_vert3_sets() {
+        let mut engine = ScenarioEngine::new(19);
+        let t0 = Instant::now();
+        let mut g = empty_grid(19);
+        engine.evaluate(&g, t0);
+
+        let sides = ['B', 'S', 'B', 'S'];
+        for (col_idx, side) in sides.iter().enumerate() {
+            for r in 0..3 {
+                g[col_idx][r] = *side;
+                let s = engine.evaluate(&g, t0 + Duration::from_secs((col_idx * 10 + r) as u64 + 1));
+                if col_idx == 2 && r == 2 {
+                    assert!(s.events.iter().any(|e| e.scenario_id == 9 && e.triggers_alert));
+                }
+                if col_idx == 3 && r == 2 {
+                    assert!(s.events.iter().any(|e| e.scenario_id == 10 && !e.triggers_alert));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scenarios_11_and_12_vertical_4_and_continuation() {
+        let mut engine = ScenarioEngine::new(19);
+        let t0 = Instant::now();
+        let mut g = empty_grid(19);
+        engine.evaluate(&g, t0);
+
+        for r in 0..6 {
+            g[0][r] = 'S';
+            let s = engine.evaluate(&g, t0 + Duration::from_secs(r as u64 + 1));
+            if r == 3 {
+                assert!(s.events.iter().any(|e| e.scenario_id == 11 && e.triggers_alert));
+            } else if r == 4 || r == 5 {
+                assert!(s.events.iter().any(|e| e.scenario_id == 12 && !e.triggers_alert));
+            }
+        }
+    }
+
+    #[test]
+    fn scenarios_13_14_15_16_after_triple() {
+        let mut engine = ScenarioEngine::new(18);
+        let t0 = Instant::now();
+        let mut g = empty_grid(18);
+        engine.evaluate(&g, t0);
+
+        // Triple lands in col 0 -> should NOT alert on T alone!
+        g[0][0] = 'T';
+        let st = engine.evaluate(&g, t0 + Duration::from_secs(1));
+        assert!(st.events.is_empty());
+        assert!(st.after_t_armed);
+
+        // Next col 1 drops 6 vertical B's
+        for r in 0..6 {
+            g[1][r] = 'B';
+            let s = engine.evaluate(&g, t0 + Duration::from_secs(r as u64 + 2));
+            match r {
+                2 => assert!(s.events.iter().any(|e| e.scenario_id == 13 && e.triggers_alert)),
+                3 => assert!(s.events.iter().any(|e| e.scenario_id == 14 && !e.triggers_alert)),
+                4 => assert!(s.events.iter().any(|e| e.scenario_id == 15 && !e.triggers_alert)),
+                5 => assert!(s.events.iter().any(|e| e.scenario_id == 16 && !e.triggers_alert)),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn full_grid_left_shift_still_triggers_chop_and_break() {
+        let mut engine = ScenarioEngine::new(18);
+        let t0 = Instant::now();
+        let mut g = empty_grid(18);
+        // Fill columns 0..17 with alternating B/S/B/S... ending at col 17 = B (depth 2 so chop=0 initially)
+        for c in 0..18 {
+            g[c][0] = if c % 2 == 0 { 'B' } else { 'S' };
+            g[c][1] = g[c][0];
+        }
+        engine.evaluate(&g, t0); // baseline
+
+        // Shift left 4 times with single-token alternating drops -> should trigger Scenario 3!
+        let shifts = ['S', 'B', 'S', 'B'];
+        let mut triggered_s3 = false;
+        for (i, ch) in shifts.iter().enumerate() {
+            g.remove(0);
+            let mut new_col = ['E'; 6];
+            new_col[0] = *ch;
+            g.push(new_col);
+            let s = engine.evaluate(&g, t0 + Duration::from_secs(i as u64 + 1));
+            if s.events.iter().any(|e| e.scenario_id == 3 && e.triggers_alert) {
+                triggered_s3 = true;
+            }
+        }
+        assert!(triggered_s3);
+    }
+}
