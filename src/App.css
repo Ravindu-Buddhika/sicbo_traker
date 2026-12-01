@@ -333,6 +333,43 @@ button:disabled {
   font-weight: 600;
 }
 
+/* Category Grouping & Divider Lines on Dashboard */
+.dashboard-category-section {
+  margin-bottom: 10px;
+}
+
+.category-section-divider {
+  border: none;
+  border-top: 2px solid #cbd5e1;
+  margin: 26px 0 18px;
+}
+
+.category-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.category-section-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+}
+
+.category-section-badge {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+
 /* Scenario Tables Grid (Image 2 Bottom Two-Column Boxes) */
 .scenario-grid {
   display: grid;
@@ -645,6 +682,16 @@ button:disabled {
   background: #16a34a;
 }
 
+.ov-session-banner {
+  background: #f59e0b;
+  color: #ffffff;
+  border-radius: 10px;
+  padding: 10px 12px;
+  text-align: center;
+  font-size: 12px;
+  box-shadow: 0 3px 10px rgba(245, 158, 11, 0.28);
+}
+
 .ov-stop-ring-btn {
   width: 100%;
   margin-top: 8px;
@@ -819,7 +866,23 @@ button:disabled {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  margin-bottom: 4px;
+  margin-bottom: 6px;
+}
+
+.history-id-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  flex-shrink: 0;
 }
 
 .history-item-time {

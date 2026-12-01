@@ -52,6 +52,9 @@ A lightweight Windows desktop application built with **Tauri v2 (Rust + React/Ty
 | **14** | **After Triple (`T`) → 4 Verticals** | No | Yes |
 | **15** | **After Triple (`T`) → 5 Verticals** | No | Yes |
 | **16** | **After Triple (`T`) → 6 Verticals** | No | Yes |
+| **17** | **Double Triple (`T → T`) Back-to-Back** | Yes | Yes |
+
+> **Session / Roadmap Lost Warning**: When scanning is active and the game roadmap disappears (e.g., kicked out to login/home screen) for 5 seconds or receives no updates for 3 minutes, a distinct warning chime plays in the Overlay with a quick **Reload Game** button (not saved to MySQL).
 
 ---
 

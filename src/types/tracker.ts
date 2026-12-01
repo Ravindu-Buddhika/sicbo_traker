@@ -73,6 +73,46 @@ export interface BetPromptPayload {
   source: string;
 }
 
+export interface SessionWarningPayload {
+  platform: string;
+  active: boolean;
+  reason: string;
+}
+
+export interface ScenarioGroupConfig {
+  id: string;
+  title: string;
+  subtitle: string;
+  scenarioIds: number[];
+}
+
+export const DASHBOARD_SCENARIO_GROUPS: ScenarioGroupConfig[] = [
+  {
+    id: "double-and-chop-alert",
+    title: "Double Verticals & Horizontal Chop Alert",
+    subtitle: "Scenarios #2 – #3",
+    scenarioIds: [2, 3],
+  },
+  {
+    id: "chop-continuation-breaks",
+    title: "Horizontal Chop Continuation & Breaks",
+    subtitle: "Scenarios #4 – #8",
+    scenarioIds: [4, 5, 6, 7, 8],
+  },
+  {
+    id: "vertical-sets-and-streaks",
+    title: "3-Vertical Sets & Vertical Streaks",
+    subtitle: "Scenarios #9 – #12",
+    scenarioIds: [9, 10, 11, 12],
+  },
+  {
+    id: "after-triple",
+    title: "After Triple (T) & Double Triple Scenarios",
+    subtitle: "Scenarios #13 – #17",
+    scenarioIds: [13, 14, 15, 16, 17],
+  },
+];
+
 export interface PlatformMeta {
   code: PlatformCode;
   name: string;
@@ -122,11 +162,11 @@ export const PLATFORMS: Record<PlatformCode, PlatformMeta> = {
 export const WHAT_WE_CHECK_ITEMS: string[] = [
   "3 sets of Double Verticals within 50s (ID #2)",
   "Horizontal Chop 4 Alert & 5+ Continuations (ID #3, #4)",
-  "Chop Breaks with 2 Down / 3 Down (ID #5, #6)",
-  "Post-Break Next Column Height 1 or 2 (ID #7, #8)",
+  "Chop Breaks with 2 Down / 3 Down & Post-Break 1 / 2 (ID #5–#8)",
   "3 & 4 Sets of Triple Verticals within 50s (ID #9, #10)",
   "4 Vertical Streak Alert & 5+ Continuations (ID #11, #12)",
   "After Triple (T) -> 3, 4, 5, 6 Vertical Runs (ID #13–#16)",
+  "Double Triple (T -> T) Back-to-Back Alert (ID #17)",
 ];
 
 export function formatChip(val: number): string {

@@ -8,6 +8,7 @@ import {
   PlatformCode,
   Point,
   ScanStatus,
+  SessionWarningPayload,
   formatChip,
 } from "../types/tracker";
 
@@ -72,6 +73,7 @@ export default function OverlayView({ platform }: OverlayProps) {
   const [calibratingStep, setCalibratingStep] = useState<number | null>(null);
   const [isRinging, setIsRinging] = useState(false);
   const [alertReason, setAlertReason] = useState("");
+  const [sessionWarning, setSessionWarning] = useState<string>("");
   const [betPrompt, setBetPrompt] = useState<BetPromptPayload | null>(null);
 
   const [status, setStatus] = useState<ScanStatus>({
@@ -104,6 +106,7 @@ export default function OverlayView({ platform }: OverlayProps) {
   const [username, setUsername] = useState(() => localStorage.getItem(userStorageKey) || "");
   const [password, setPassword] = useState(() => localStorage.getItem(passStorageKey) || "");
   const ringIntervalRef = useRef<number | null>(null);
+  const sessionIntervalRef = useRef<number | null>(null);
 
   useEffect(() => {
     invoke("save_calibration", { platform, config }).catch(console.error);
@@ -148,6 +151,41 @@ export default function OverlayView({ platform }: OverlayProps) {
     invoke("dismiss_alert").catch(console.error);
   };
 
+  // Distinct softer two-tone descending chime for Session Lost / No Roadmap warning
+  const playSessionWarningBurst = () => {
+    try {
+      const ctx = new AudioContext();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(520, ctx.currentTime);
+      osc.frequency.setValueAtTime(380, ctx.currentTime + 0.22);
+      gain.gain.setValueAtTime(0.28, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.55);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.56);
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const startSessionWarningSound = (reason: string) => {
+    setSessionWarning(reason);
+    if (sessionIntervalRef.current) return;
+    playSessionWarningBurst();
+    sessionIntervalRef.current = window.setInterval(playSessionWarningBurst, 1500);
+  };
+
+  const stopSessionWarningSound = () => {
+    if (sessionIntervalRef.current) {
+      clearInterval(sessionIntervalRef.current);
+      sessionIntervalRef.current = null;
+    }
+    setSessionWarning("");
+  };
+
   useEffect(() => {
     const unlistenScan = listen<ScanStatus>("scan-update", (event) => {
       if (event.payload.platform !== platform) return;
@@ -160,6 +198,7 @@ export default function OverlayView({ platform }: OverlayProps) {
 
     const unlistenStop = listen("stop-ringing", () => {
       stopRinging();
+      stopSessionWarningSound();
     });
 
     const unlistenBet = listen<string>("bet-placed", (event) => {
@@ -173,11 +212,21 @@ export default function OverlayView({ platform }: OverlayProps) {
       setBetPrompt(event.payload);
     });
 
+    const unlistenSession = listen<SessionWarningPayload>("session-warning", (event) => {
+      if (event.payload.platform !== platform) return;
+      if (event.payload.active) {
+        startSessionWarningSound(event.payload.reason);
+      } else {
+        stopSessionWarningSound();
+      }
+    });
+
     return () => {
       unlistenScan.then((f) => f());
       unlistenStop.then((f) => f());
       unlistenBet.then((f) => f());
       unlistenPrompt.then((f) => f());
+      unlistenSession.then((f) => f());
     };
   }, [platform]);
 
@@ -223,7 +272,10 @@ export default function OverlayView({ platform }: OverlayProps) {
     const nextState = !isRunning;
     await invoke("toggle_scanning", { platform, start: nextState }).catch(console.error);
     setIsRunning(nextState);
-    if (!nextState) stopRinging();
+    if (!nextState) {
+      stopRinging();
+      stopSessionWarningSound();
+    }
   };
 
   const handleNav = async (action: "back" | "forward" | "reload" | "home") => {
@@ -319,6 +371,35 @@ export default function OverlayView({ platform }: OverlayProps) {
           </button>
         </div>
       </div>
+
+      {/* Session Lost / No Roadmap Warning Banner (Separate Sound, Not Saved to DB) */}
+      {sessionWarning && (
+        <div className="ov-session-banner">
+          <div style={{ fontWeight: 700, marginBottom: "4px" }}>⚠️ SESSION / ROADMAP LOST</div>
+          <div style={{ fontSize: "11px", lineHeight: 1.35, marginBottom: "8px" }}>
+            {sessionWarning}
+          </div>
+          <div style={{ display: "flex", gap: "6px" }}>
+            <button
+              className="ov-stop-ring-btn"
+              style={{ marginTop: 0, color: "#92400e", flex: 1 }}
+              onClick={stopSessionWarningSound}
+            >
+              🔇 Dismiss (Space)
+            </button>
+            <button
+              className="ov-stop-ring-btn"
+              style={{ marginTop: 0, background: "#0f172a", color: "#fff", flex: 1 }}
+              onClick={() => {
+                stopSessionWarningSound();
+                handleNav("reload");
+              }}
+            >
+              ↻ Reload Game
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Alert Banner */}
       {alertReason && (

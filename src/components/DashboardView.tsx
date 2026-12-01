@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
+  DASHBOARD_SCENARIO_GROUPS,
   DbStatus,
   HistoryRecord,
   PLATFORMS,
@@ -312,98 +313,135 @@ export default function DashboardView() {
           </div>
         </div>
         <div style={{ fontSize: "12px", color: "#64748b" }}>
-          Scenario #1 is reserved (empty) • Showing Scenarios #2 – #16
+          Scenario #1 is reserved (empty) • Showing Scenarios #2 – #17
         </div>
       </div>
 
-      {/* Scenario-Wise Tables (2-Column Grid Matching Image 2 Bottom Boxes) */}
-      <div className="scenario-grid">
-        {activeScenarios.map((sc) => {
-          const rows = historyByScenario[sc.scenario_id] || [];
-          return (
-            <div key={sc.scenario_id} className="scenario-card">
-              <div className="scenario-card-head">
-                <div>
-                  <div className="scenario-title-line">
-                    <span className="scenario-id-badge">#{sc.scenario_id}</span>
-                    <span className="scenario-title">{sc.title}</span>
-                    {sc.triggers_alert ? (
-                      <span className="tag-alert">🔔 ALERT</span>
-                    ) : (
-                      <span className="tag-history">HISTORY</span>
-                    )}
-                  </div>
-                  <p className="scenario-desc">{sc.description}</p>
-                </div>
+      {/* Category-Grouped Scenario Tables Separated by Horizontal Divider Lines */}
+      {(() => {
+        const byId = new Map(activeScenarios.map((s) => [s.scenario_id, s]));
+        const assignedIds = new Set<number>();
+        const sections = DASHBOARD_SCENARIO_GROUPS.map((grp) => {
+          const items = grp.scenarioIds
+            .map((id) => {
+              assignedIds.add(id);
+              return byId.get(id);
+            })
+            .filter((x): x is ScenarioStatSummary => Boolean(x));
+          return { ...grp, items };
+        }).filter((sec) => sec.items.length > 0);
 
-                <div className="scenario-mini-stats">
-                  <span className="mini-pill" title="Total">
-                    T:{sc.total_count}
-                  </span>
-                  <span className="mini-pill win" title="Win">
-                    W:{sc.win_count}
-                  </span>
-                  <span className="mini-pill loss" title="Loss">
-                    L:{sc.loss_count}
-                  </span>
-                  <span className="mini-pill" title="Miss">
-                    M:{sc.miss_count}
-                  </span>
-                </div>
-              </div>
+        const extraItems = activeScenarios.filter((s) => !assignedIds.has(s.scenario_id));
+        if (extraItems.length > 0) {
+          sections.push({
+            id: "other-scenarios",
+            title: "Additional Scenarios",
+            subtitle: `${extraItems.length} scenario(s)`,
+            scenarioIds: extraItems.map((s) => s.scenario_id),
+            items: extraItems,
+          });
+        }
 
-              <div className="scenario-table-wrap">
-                {rows.length === 0 ? (
-                  <div className="empty-table-msg">No detections recorded for Scenario #{sc.scenario_id} yet.</div>
-                ) : (
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>Date</th>
-                        <th>Time</th>
-                        <th>Details</th>
-                        <th>Bet</th>
-                        <th>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {rows.map((r) => (
-                        <tr key={r.id}>
-                          <td style={{ whiteSpace: "nowrap", fontFamily: "Consolas, monospace" }}>
-                            {r.detected_date}
-                          </td>
-                          <td style={{ whiteSpace: "nowrap", fontFamily: "Consolas, monospace" }}>
-                            {r.detected_time}
-                          </td>
-                          <td>{r.details}</td>
-                          <td style={{ whiteSpace: "nowrap", fontWeight: 600 }}>
-                            {r.bet_side ? `${r.bet_side} ${r.chip_amount ?? ""}` : "—"}
-                          </td>
-                          <td>
-                            <div className="status-select">
-                              {(["WIN", "LOSS", "MISS"] as const).map((st) => (
-                                <button
-                                  key={st}
-                                  className={`status-btn ${
-                                    r.bet_status === st ? `active-${st.toLowerCase()}` : ""
-                                  }`}
-                                  onClick={() => handleUpdateStatus(r.id, st)}
-                                >
-                                  {st}
-                                </button>
-                              ))}
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
+        return sections.map((section, idx) => (
+          <section key={section.id} className="dashboard-category-section">
+            {idx > 0 && <hr className="category-section-divider" />}
+            <div className="category-section-header">
+              <h3 className="category-section-title">{section.title}</h3>
+              <span className="category-section-badge">{section.subtitle}</span>
             </div>
-          );
-        })}
-      </div>
+
+            <div className="scenario-grid">
+              {section.items.map((sc) => {
+                const rows = historyByScenario[sc.scenario_id] || [];
+                return (
+                  <div key={sc.scenario_id} className="scenario-card">
+                    <div className="scenario-card-head">
+                      <div>
+                        <div className="scenario-title-line">
+                          <span className="scenario-id-badge">#{sc.scenario_id}</span>
+                          <span className="scenario-title">{sc.title}</span>
+                          {sc.triggers_alert ? (
+                            <span className="tag-alert">🔔 ALERT</span>
+                          ) : (
+                            <span className="tag-history">HISTORY</span>
+                          )}
+                        </div>
+                        <p className="scenario-desc">{sc.description}</p>
+                      </div>
+
+                      <div className="scenario-mini-stats">
+                        <span className="mini-pill" title="Total">
+                          T:{sc.total_count}
+                        </span>
+                        <span className="mini-pill win" title="Win">
+                          W:{sc.win_count}
+                        </span>
+                        <span className="mini-pill loss" title="Loss">
+                          L:{sc.loss_count}
+                        </span>
+                        <span className="mini-pill" title="Miss">
+                          M:{sc.miss_count}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="scenario-table-wrap">
+                      {rows.length === 0 ? (
+                        <div className="empty-table-msg">
+                          No detections recorded for Scenario #{sc.scenario_id} yet.
+                        </div>
+                      ) : (
+                        <table className="data-table">
+                          <thead>
+                            <tr>
+                              <th>Date</th>
+                              <th>Time</th>
+                              <th>Details</th>
+                              <th>Bet</th>
+                              <th>Status</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {rows.map((r) => (
+                              <tr key={r.id}>
+                                <td style={{ whiteSpace: "nowrap", fontFamily: "Consolas, monospace" }}>
+                                  {r.detected_date}
+                                </td>
+                                <td style={{ whiteSpace: "nowrap", fontFamily: "Consolas, monospace" }}>
+                                  {r.detected_time}
+                                </td>
+                                <td>{r.details}</td>
+                                <td style={{ whiteSpace: "nowrap", fontWeight: 600 }}>
+                                  {r.bet_side ? `${r.bet_side} ${r.chip_amount ?? ""}` : "—"}
+                                </td>
+                                <td>
+                                  <div className="status-select">
+                                    {(["WIN", "LOSS", "MISS"] as const).map((st) => (
+                                      <button
+                                        key={st}
+                                        className={`status-btn ${
+                                          r.bet_status === st ? `active-${st.toLowerCase()}` : ""
+                                        }`}
+                                        onClick={() => handleUpdateStatus(r.id, st)}
+                                      >
+                                        {st}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        ));
+      })()}
     </div>
   );
 }

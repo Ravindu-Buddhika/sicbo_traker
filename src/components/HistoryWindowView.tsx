@@ -103,14 +103,18 @@ export default function HistoryWindowView({ platform }: HistoryWindowProps) {
               className={`history-item ${rec.triggers_alert ? "is-alert" : ""}`}
             >
               <div className="history-item-top">
-                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                  <span className="scenario-id-badge">#{rec.scenario_id}</span>
-                  <strong style={{ fontSize: "12.5px" }}>{rec.scenario_title}</strong>
-                  {rec.triggers_alert ? (
-                    <span className="tag-alert">ALERT</span>
-                  ) : (
-                    <span className="tag-history">HISTORY</span>
-                  )}
+                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                  <span className="history-id-badge">#{rec.scenario_id}</span>
+                  <div>
+                    <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                      <strong style={{ fontSize: "13px" }}>{rec.scenario_title}</strong>
+                      {rec.triggers_alert ? (
+                        <span className="tag-alert">ALERT</span>
+                      ) : (
+                        <span className="tag-history">HISTORY</span>
+                      )}
+                    </div>
+                  </div>
                 </div>
                 <span className="history-item-time">
                   {rec.detected_date} {rec.detected_time}
