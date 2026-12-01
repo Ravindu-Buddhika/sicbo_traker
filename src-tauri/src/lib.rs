@@ -108,7 +108,7 @@ fn ensure_history_window(app: &AppHandle, platform: Platform) -> Result<(), Stri
 }
 
 #[tauri::command]
-fn open_play_session(
+async fn open_play_session(
     app: AppHandle,
     state: State<'_, AppState>,
     platform: String,
@@ -129,14 +129,19 @@ fn open_play_session(
         }
     }
 
-    // Stop active scan if switching platforms
+    // Stop active scan & cleanly close existing session windows if switching platforms
     if prev_platform != target {
         *state.is_scanning.lock().unwrap() = false;
         *state.alert_active.lock().unwrap() = false;
+        let mut closed_any = false;
         for label in ["game", "overlay", "history"] {
             if let Some(w) = app.get_webview_window(label) {
-                let _ = w.close();
+                let _ = w.destroy();
+                closed_any = true;
             }
+        }
+        if closed_any {
+            sleep(Duration::from_millis(150)).await;
         }
     }
 
@@ -156,7 +161,9 @@ fn open_play_session(
 
         if let Ok(mut data_dir) = app.path().app_local_data_dir() {
             data_dir.push(format!("webview_{}", target.code()));
-            builder = builder.data_directory(data_dir);
+            if std::fs::create_dir_all(&data_dir).is_ok() {
+                builder = builder.data_directory(data_dir);
+            }
         }
 
         builder
@@ -197,7 +204,7 @@ fn open_play_session(
 }
 
 #[tauri::command]
-fn open_history_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+async fn open_history_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let platform = *state.active_platform.lock().unwrap();
     ensure_history_window(&app, platform)
 }
