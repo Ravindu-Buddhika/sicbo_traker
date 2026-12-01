@@ -65,6 +65,13 @@ pub struct BetPromptPayload {
     pub source: String, // "hotkey" or "manual"
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct SessionWarningPayload {
+    pub platform: String,
+    pub active: bool,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct ActiveAlertContext {
     pub record_id: i64,
@@ -536,6 +543,9 @@ async fn toggle_scanning(
             let mut last_emitted_v2_rem: u64 = 0;
             let mut last_emitted_v3_rem: u64 = 0;
             let mut last_snapshot: Vec<[char; 6]> = Vec::new();
+            let mut invalid_ticks: usize = 0;
+            let mut session_warning_active = false;
+            let mut last_valid_change_at = Instant::now();
 
             while *is_scanning.lock().unwrap() {
                 let cfg = configs
@@ -555,6 +565,52 @@ async fn toggle_scanning(
                         if let Some(primary) = monitors.into_iter().next() {
                             if let Ok(img) = primary.capture_image() {
                                 let grid = sample_grid(target, &img, &cfg);
+                                let roadmap_ok = scenarios::is_valid_roadmap(&grid);
+
+                                // Session-lost / kicked-to-login / no-roadmap detection (NOT saved to DB)
+                                if !roadmap_ok {
+                                    invalid_ticks += 1;
+                                    if invalid_ticks == 10 && !session_warning_active {
+                                        session_warning_active = true;
+                                        let _ = app.emit(
+                                            "session-warning",
+                                            SessionWarningPayload {
+                                                platform: target.code().to_string(),
+                                                active: true,
+                                                reason: "Game roadmap not detected (session expired or logged out). Please re-login & click Reload Game Link.".into(),
+                                            },
+                                        );
+                                    }
+                                } else {
+                                    invalid_ticks = 0;
+                                    if grid != last_snapshot {
+                                        last_valid_change_at = now;
+                                        if session_warning_active {
+                                            session_warning_active = false;
+                                            let _ = app.emit(
+                                                "session-warning",
+                                                SessionWarningPayload {
+                                                    platform: target.code().to_string(),
+                                                    active: false,
+                                                    reason: String::new(),
+                                                },
+                                            );
+                                        }
+                                    } else if now.saturating_duration_since(last_valid_change_at).as_secs() >= 180
+                                        && !session_warning_active
+                                    {
+                                        session_warning_active = true;
+                                        let _ = app.emit(
+                                            "session-warning",
+                                            SessionWarningPayload {
+                                                platform: target.code().to_string(),
+                                                active: true,
+                                                reason: "No roadmap updates for 3 minutes — session may have disconnected.".into(),
+                                            },
+                                        );
+                                    }
+                                }
+
                                 let v2_rem = engine.vert2_remaining(now);
                                 let v3_rem = engine.vert3_remaining(now);
 
@@ -562,8 +618,10 @@ async fn toggle_scanning(
                                 let timer_ticked = v2_rem != last_emitted_v2_rem
                                     || v3_rem != last_emitted_v3_rem;
 
-                                if grid_changed || timer_ticked {
-                                    last_snapshot = grid.clone();
+                                if (grid_changed && roadmap_ok) || timer_ticked {
+                                    if roadmap_ok {
+                                        last_snapshot = grid.clone();
+                                    }
                                     let snap = engine.evaluate(&grid, now);
                                     last_emitted_v2_rem = snap.vert2_remaining_secs;
                                     last_emitted_v3_rem = snap.vert3_remaining_secs;

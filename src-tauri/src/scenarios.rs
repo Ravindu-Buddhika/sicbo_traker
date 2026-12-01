@@ -33,6 +33,7 @@ pub struct EngineSnapshot {
     pub vert3_remaining_secs: u64,
     pub horizontal_chop: usize,
     pub after_t_armed: bool,
+    pub roadmap_valid: bool,
     pub last_cell: String,
     pub events: Vec<DetectedEvent>,
 }
@@ -183,6 +184,15 @@ pub fn all_definitions() -> Vec<ScenarioDef> {
             triggers_alert: false,
             is_active: true,
         },
+        ScenarioDef {
+            id: 17,
+            code: "DOUBLE_TRIPLE".into(),
+            title: "Double Triple (T -> T)".into(),
+            description: "Two consecutive Triples (T) land back-to-back.".into(),
+            category: "After Triple (T)".into(),
+            triggers_alert: true,
+            is_active: true,
+        },
     ]
 }
 
@@ -295,29 +305,36 @@ impl ScenarioEngine {
 
         let lc = last_non_empty_col(grid);
 
-        // Guard against transient occlusions (e.g., overlay popup/animation making board empty for 1 frame)
-        if lc.is_none() && last_non_empty_col(&self.prev_grid).is_some() {
+        // First capture when completely empty establishes an empty baseline
+        if !self.initialized && lc.is_none() {
+            self.initialized = true;
+            self.prev_grid = grid.to_vec();
+            return self.current_status(grid, now, Vec::new(), false);
+        }
+
+        // Guard against occluded / non-roadmap frames (e.g., white popup, login page,
+        // lobby screen, or dragged window turning multiple columns solid white/'S').
+        if !is_valid_roadmap(grid) {
             self.empty_frames_streak += 1;
-            if self.empty_frames_streak < 4 {
-                return self.current_status(&self.prev_grid, now, Vec::new());
-            } else {
-                // Genuine shoe reset
+            if lc.is_none() && self.empty_frames_streak >= 10 && last_non_empty_col(&self.prev_grid).is_some() {
+                // Genuine table clear / shoe reset after sustained empty board
                 self.reset_trackers();
                 self.prev_grid = grid.to_vec();
-                return self.current_status(grid, now, Vec::new());
             }
+            return self.current_status(&self.prev_grid, now, Vec::new(), false);
         }
+
         self.empty_frames_streak = 0;
 
-        // First capture establishes baseline without emitting historical alerts
+        // First valid capture establishes baseline without emitting historical alerts
         if !self.initialized {
             self.initialized = true;
             self.prev_grid = grid.to_vec();
-            return self.current_status(grid, now, Vec::new());
+            return self.current_status(grid, now, Vec::new(), true);
         }
 
         if grid == self.prev_grid.as_slice() {
-            return self.current_status(grid, now, Vec::new());
+            return self.current_status(grid, now, Vec::new(), true);
         }
 
         let prev_lc = last_non_empty_col(&self.prev_grid);
@@ -356,6 +373,20 @@ impl ScenarioEngine {
             let same_column_grew = !new_column_started
                 && prev_lc == Some(curr_lc)
                 && curr_total_depth > prev_total_depth;
+
+            // Sanity guard: a single 500ms tick cannot legitimately jump a column by >= 3 cells
+            // (happens when a popup/white element momentarily overlaps the rightmost column).
+            let suspicious_jump = if same_column_grew {
+                curr_total_depth.saturating_sub(prev_total_depth) >= 3
+            } else if new_column_started {
+                curr_total_depth >= 3
+            } else {
+                false
+            };
+
+            if suspicious_jump {
+                return self.current_status(&self.prev_grid, now, Vec::new(), false);
+            }
 
             if new_column_started || same_column_grew {
                 // Determine finished previous column stats when a new column starts
@@ -647,7 +678,10 @@ impl ScenarioEngine {
                             11,
                             format!("4x Vertical {} Streak!", side_label(curr_top_char)),
                         );
-                    } else if curr_v_streak >= 5 && curr_v_streak > self.vert_logged_depth {
+                    } else if curr_v_streak >= 5
+                        && self.vert_logged_depth >= 4
+                        && curr_v_streak > self.vert_logged_depth
+                    {
                         self.vert_logged_depth = curr_v_streak;
                         push_event(
                             &mut events,
@@ -662,9 +696,16 @@ impl ScenarioEngine {
                 }
 
                 // ----------------------------------------------------------
-                // 6. Scenarios 13, 14, 15, 16: After Triple (T) -> 3, 4, 5, 6 Verticals
+                // 6. Scenarios 13–17: After Triple (T) -> 3..6 Verticals & Double Triple (T -> T)
                 // ----------------------------------------------------------
                 if last_cell_char == 'T' {
+                    if matches!(self.after_t, AfterTState::Armed) {
+                        push_event(
+                            &mut events,
+                            17,
+                            "Double Triple (T -> T) Back-to-Back!".into(),
+                        );
+                    }
                     self.after_t = AfterTState::Armed;
                 } else if last_cell_char == 'B' || last_cell_char == 'S' {
                     if matches!(self.after_t, AfterTState::Armed) {
@@ -722,7 +763,7 @@ impl ScenarioEngine {
         }
 
         self.prev_grid = grid.to_vec();
-        self.current_status(grid, now, events)
+        self.current_status(grid, now, events, lc.is_some())
     }
 
     fn reset_trackers(&mut self) {
@@ -743,6 +784,7 @@ impl ScenarioEngine {
         grid: &[[char; 6]],
         now: Instant,
         events: Vec<DetectedEvent>,
+        roadmap_valid: bool,
     ) -> EngineSnapshot {
         let mut vertical_streak = 0;
         let mut vertical_type = String::from("-");
@@ -769,10 +811,58 @@ impl ScenarioEngine {
             vert3_remaining_secs: self.vert3_remaining(now),
             horizontal_chop,
             after_t_armed: !matches!(self.after_t, AfterTState::Idle),
+            roadmap_valid,
             last_cell,
             events,
         }
     }
+}
+
+/// Validates that the sampled matrix actually looks like a real Sic Bo roadmap
+/// rather than a white screen, login modal, lobby page, or occluded window.
+/// In Sic Bo, adjacent columns strictly alternate between B and S at row 0
+/// (except where T appears); multiple adjacent identical B/S columns or
+/// widespread solid-white (all-'S') columns indicate non-roadmap pixels.
+pub fn is_valid_roadmap(grid: &[[char; 6]]) -> bool {
+    let mut non_empty_cols = 0usize;
+    let mut same_top_adjacent = 0usize;
+    let mut full_white_cols = 0usize;
+    let mut prev_top: Option<char> = None;
+
+    for col in grid {
+        let top = col[0];
+        if top != 'E' {
+            non_empty_cols += 1;
+            if let Some(pt) = prev_top {
+                if (top == 'B' || top == 'S') && top == pt {
+                    same_top_adjacent += 1;
+                }
+            }
+            prev_top = Some(top);
+
+            if col.iter().all(|&c| c == 'S') {
+                full_white_cols += 1;
+            }
+        } else {
+            prev_top = None;
+        }
+    }
+
+    if non_empty_cols == 0 {
+        return false;
+    }
+
+    // 2+ adjacent columns with the exact same top B/S color is impossible on a live roadmap
+    if same_top_adjacent >= 2 {
+        return false;
+    }
+
+    // 2+ columns completely solid white ('S' x 6) means a white overlay/page is covering the grid
+    if full_white_cols >= 2 {
+        return false;
+    }
+
+    true
 }
 
 fn push_event(events: &mut Vec<DetectedEvent>, id: i32, details: String) {
@@ -1089,5 +1179,60 @@ mod tests {
             }
         }
         assert!(triggered_s3);
+    }
+
+    #[test]
+    fn white_screen_occlusion_never_triggers_false_scenario_12() {
+        let mut engine = ScenarioEngine::new(19);
+        let t0 = Instant::now();
+        let mut g = empty_grid(19);
+        // Normal alternating roadmap
+        g[0][0] = 'B';
+        g[1][0] = 'S';
+        g[2][0] = 'B';
+        engine.evaluate(&g, t0);
+
+        // Simulate white popup / login screen covering the entire roadmap (all 'S')
+        let white_screen = vec![['S'; 6]; 19];
+        let snap = engine.evaluate(&white_screen, t0 + Duration::from_secs(1));
+        assert!(!snap.roadmap_valid);
+        assert!(snap.events.is_empty());
+
+        // Simulate partial white tooltip covering just rightmost column (jumping depth 1 -> 6)
+        let mut g_jump = g.clone();
+        g_jump[2] = ['S'; 6];
+        let snap2 = engine.evaluate(&g_jump, t0 + Duration::from_secs(2));
+        assert!(!snap2.roadmap_valid);
+        assert!(snap2.events.is_empty());
+    }
+
+    #[test]
+    fn scenario_17_double_triple_back_to_back() {
+        let mut engine = ScenarioEngine::new(19);
+        let t0 = Instant::now();
+        let mut g = empty_grid(19);
+        engine.evaluate(&g, t0);
+
+        // First Triple
+        g[0][0] = 'T';
+        let s1 = engine.evaluate(&g, t0 + Duration::from_secs(1));
+        assert!(s1.events.is_empty());
+
+        // Back-to-back second Triple in next column -> fires #17 (Alert + History)!
+        g[1][0] = 'T';
+        let s2 = engine.evaluate(&g, t0 + Duration::from_secs(2));
+        assert!(s2.events.iter().any(|e| e.scenario_id == 17 && e.triggers_alert));
+
+        // B lands, then another T lands -> NOT consecutive -> must NOT fire #17!
+        g[2][0] = 'B';
+        engine.evaluate(&g, t0 + Duration::from_secs(3));
+        g[3][0] = 'T';
+        let s3 = engine.evaluate(&g, t0 + Duration::from_secs(4));
+        assert!(!s3.events.iter().any(|e| e.scenario_id == 17));
+
+        // Stacked second T directly under T -> fires #17!
+        g[3][1] = 'T';
+        let s4 = engine.evaluate(&g, t0 + Duration::from_secs(5));
+        assert!(s4.events.iter().any(|e| e.scenario_id == 17 && e.triggers_alert));
     }
 }
