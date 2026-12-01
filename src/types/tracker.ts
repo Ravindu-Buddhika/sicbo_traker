@@ -1,0 +1,134 @@
+export type PlatformCode = "1x" | "ls";
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export interface CalibrationConfig {
+  grid_top_left: Point;
+  grid_bottom_right: Point;
+  btn_big: Point;
+  btn_small: Point;
+  chips: Record<string, Point>;
+}
+
+export interface ScanStatus {
+  platform: string;
+  vertical_streak: number;
+  vertical_type: string;
+  vert2_sets: number;
+  vert2_remaining_secs: number;
+  vert3_sets: number;
+  vert3_remaining_secs: number;
+  horizontal_chop: number;
+  after_t_armed: boolean;
+  alert_triggered: boolean;
+  alert_reason: string;
+  alert_scenario_id: number | null;
+  alert_record_id: number | null;
+  last_cell: string;
+}
+
+export interface HistoryRecord {
+  id: number;
+  platform: string;
+  scenario_id: number;
+  scenario_title: string;
+  triggers_alert: boolean;
+  detected_date: string;
+  detected_time: string;
+  details: string;
+  bet_side: string | null;
+  chip_amount: number | null;
+  bet_status: "WIN" | "LOSS" | "MISS";
+}
+
+export interface ScenarioStatSummary {
+  scenario_id: number;
+  code: string;
+  title: string;
+  description: string;
+  category: string;
+  triggers_alert: boolean;
+  is_active: boolean;
+  total_count: number;
+  win_count: number;
+  loss_count: number;
+  miss_count: number;
+}
+
+export interface DbStatus {
+  connected: boolean;
+  database: string;
+  message: string;
+}
+
+export interface BetPromptPayload {
+  record_id: number;
+  scenario_id: number;
+  scenario_title: string;
+  bet_side: string;
+  chip_amount: number;
+  source: string;
+}
+
+export interface PlatformMeta {
+  code: PlatformCode;
+  name: string;
+  shortName: string;
+  logo: string;
+  brandDark: string;
+  brandAccent: string;
+  brandAccentSoft: string;
+  playLabel: string;
+  gridCols: number;
+  chips: number[];
+  defaultChip: number;
+  clickHint: string;
+}
+
+export const PLATFORMS: Record<PlatformCode, PlatformMeta> = {
+  "1x": {
+    code: "1x",
+    name: "1xBet Mega Sic Bo",
+    shortName: "1XBET",
+    logo: "/logos/1x.png",
+    brandDark: "#002b6b",
+    brandAccent: "#0095ff",
+    brandAccentSoft: "#e0f2fe",
+    playLabel: "Play Sic bo game in 1xbet",
+    gridCols: 19,
+    chips: [50, 250, 500, 2500],
+    defaultChip: 50,
+    clickHint: "Clicks BIG/SMALL box -> Chip",
+  },
+  ls: {
+    code: "ls",
+    name: "LS Bet Sic Bo",
+    shortName: "LS.BET",
+    logo: "/logos/ls.jpg",
+    brandDark: "#064e2e",
+    brandAccent: "#16a34a",
+    brandAccentSoft: "#dcfce7",
+    playLabel: "Play Sic bo game in LS Bet",
+    gridCols: 18,
+    chips: [25, 100, 250, 500, 1000],
+    defaultChip: 25,
+    clickHint: "Clicks Chip -> BIG/SMALL box",
+  },
+};
+
+export const WHAT_WE_CHECK_ITEMS: string[] = [
+  "3 sets of Double Verticals within 50s (ID #2)",
+  "Horizontal Chop 4 Alert & 5+ Continuations (ID #3, #4)",
+  "Chop Breaks with 2 Down / 3 Down (ID #5, #6)",
+  "Post-Break Next Column Height 1 or 2 (ID #7, #8)",
+  "3 & 4 Sets of Triple Verticals within 50s (ID #9, #10)",
+  "4 Vertical Streak Alert & 5+ Continuations (ID #11, #12)",
+  "After Triple (T) -> 3, 4, 5, 6 Vertical Runs (ID #13–#16)",
+];
+
+export function formatChip(val: number): string {
+  return val >= 1000 ? `${val / 1000}K` : `${val}`;
+}
