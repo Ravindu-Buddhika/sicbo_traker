@@ -1,0 +1,28 @@
+[package]
+name = "sicbo-pattern-tracker"
+version = "1.0.0"
+description = "Combined 1xBet & LS Bet Sic Bo Pattern Tracker with MySQL History"
+authors = ["Ravindu"]
+edition = "2021"
+
+[lib]
+name = "sicbo_pattern_tracker_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["devtools"] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+xcap = "0.0.14"
+image = "0.25"
+rodio = "0.19"
+enigo = "0.2"
+global-hotkey = "0.6"
+mysql = "25"
+chrono = { version = "0.4", features = ["serde"] }
+url = "2"
