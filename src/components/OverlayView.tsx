@@ -178,12 +178,15 @@ export default function OverlayView({ platform }: OverlayProps) {
     sessionIntervalRef.current = window.setInterval(playSessionWarningBurst, 1500);
   };
 
-  const stopSessionWarningSound = () => {
+  const stopSessionWarningSound = (syncBackend = false) => {
     if (sessionIntervalRef.current) {
       clearInterval(sessionIntervalRef.current);
       sessionIntervalRef.current = null;
     }
     setSessionWarning("");
+    if (syncBackend) {
+      invoke("dismiss_alert").catch(console.error);
+    }
   };
 
   useEffect(() => {
@@ -383,7 +386,7 @@ export default function OverlayView({ platform }: OverlayProps) {
             <button
               className="ov-stop-ring-btn"
               style={{ marginTop: 0, color: "#92400e", flex: 1 }}
-              onClick={stopSessionWarningSound}
+              onClick={() => stopSessionWarningSound(true)}
             >
               🔇 Dismiss (Space)
             </button>
@@ -391,7 +394,7 @@ export default function OverlayView({ platform }: OverlayProps) {
               className="ov-stop-ring-btn"
               style={{ marginTop: 0, background: "#0f172a", color: "#fff", flex: 1 }}
               onClick={() => {
-                stopSessionWarningSound();
+                stopSessionWarningSound(true);
                 handleNav("reload");
               }}
             >

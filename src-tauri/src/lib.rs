@@ -4,10 +4,6 @@ mod scenarios;
 
 use db::{Database, DbStatus, HistoryRecord, ScenarioStatSummary};
 use enigo::{Button, Coordinate, Direction, Enigo, Mouse, Settings};
-use global_hotkey::{
-    hotkey::{Code, HotKey},
-    GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState,
-};
 use platform::{sample_grid, CalibrationConfig, Platform, Point};
 use scenarios::{all_definitions, ScenarioEngine};
 use serde::Serialize;
@@ -28,14 +24,24 @@ extern "system" {
 }
 
 #[cfg(target_os = "windows")]
-fn is_left_mouse_down() -> bool {
-    unsafe { (GetAsyncKeyState(0x01) as u16 & 0x8000) != 0 }
+fn is_vk_down(vk: i32) -> bool {
+    unsafe { (GetAsyncKeyState(vk) as u16 & 0x8000) != 0 }
 }
 
 #[cfg(not(target_os = "windows"))]
-fn is_left_mouse_down() -> bool {
+fn is_vk_down(_vk: i32) -> bool {
     false
 }
+
+fn is_left_mouse_down() -> bool {
+    is_vk_down(0x01)
+}
+
+const VK_SPACE: i32 = 0x20;
+const VK_ADD: i32 = 0x6B;
+const VK_SUBTRACT: i32 = 0x6D;
+const VK_OEM_PLUS: i32 = 0xBB;
+const VK_OEM_MINUS: i32 = 0xBD;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ScanStatus {
@@ -85,6 +91,7 @@ pub struct AppState {
     pub active_platform: Arc<Mutex<Platform>>,
     pub is_scanning: Arc<Mutex<bool>>,
     pub alert_active: Arc<Mutex<bool>>,
+    pub session_warning_active: Arc<Mutex<bool>>,
     pub selected_chip: Arc<Mutex<i32>>,
     pub configs: Arc<Mutex<HashMap<Platform, CalibrationConfig>>>,
     pub db: Arc<Mutex<Option<Database>>>,
@@ -244,6 +251,7 @@ fn set_selected_chip(state: State<'_, AppState>, chip: i32) {
 #[tauri::command]
 fn dismiss_alert(state: State<'_, AppState>) {
     *state.alert_active.lock().unwrap() = false;
+    *state.session_warning_active.lock().unwrap() = false;
 }
 
 /// Browser navigation controls.
@@ -534,6 +542,7 @@ async fn toggle_scanning(
     if start {
         let is_scanning = state.is_scanning.clone();
         let alert_active = state.alert_active.clone();
+        let session_warn_flag = state.session_warning_active.clone();
         let configs = state.configs.clone();
         let db_arc = state.db.clone();
         let last_alert_arc = state.last_alert.clone();
@@ -572,6 +581,7 @@ async fn toggle_scanning(
                                     invalid_ticks += 1;
                                     if invalid_ticks == 10 && !session_warning_active {
                                         session_warning_active = true;
+                                        *session_warn_flag.lock().unwrap() = true;
                                         let _ = app.emit(
                                             "session-warning",
                                             SessionWarningPayload {
@@ -587,6 +597,7 @@ async fn toggle_scanning(
                                         last_valid_change_at = now;
                                         if session_warning_active {
                                             session_warning_active = false;
+                                            *session_warn_flag.lock().unwrap() = false;
                                             let _ = app.emit(
                                                 "session-warning",
                                                 SessionWarningPayload {
@@ -600,6 +611,7 @@ async fn toggle_scanning(
                                         && !session_warning_active
                                     {
                                         session_warning_active = true;
+                                        *session_warn_flag.lock().unwrap() = true;
                                         let _ = app.emit(
                                             "session-warning",
                                             SessionWarningPayload {
@@ -704,6 +716,7 @@ async fn toggle_scanning(
         });
     } else {
         *state.alert_active.lock().unwrap() = false;
+        *state.session_warning_active.lock().unwrap() = false;
     }
 
     Ok(start)
@@ -719,6 +732,7 @@ pub fn run() {
     let active_platform = Arc::new(Mutex::new(Platform::OneXBet));
     let is_scanning = Arc::new(Mutex::new(false));
     let alert_active = Arc::new(Mutex::new(false));
+    let session_warning_active = Arc::new(Mutex::new(false));
     let selected_chip = Arc::new(Mutex::new(50));
     let configs: Arc<Mutex<HashMap<Platform, CalibrationConfig>>> =
         Arc::new(Mutex::new(HashMap::new()));
@@ -727,9 +741,10 @@ pub fn run() {
     let last_alert = Arc::new(Mutex::new(None));
     let suppress_mouse_until = Arc::new(Mutex::new(Instant::now()));
 
-    // Clones for global hotkey thread
+    // Clones for non-intercepting alert hotkey monitor thread
     let hk_platform = active_platform.clone();
     let hk_alert = alert_active.clone();
+    let hk_session_warn = session_warning_active.clone();
     let hk_chip = selected_chip.clone();
     let hk_configs = configs.clone();
     let hk_db = db_arc.clone();
@@ -751,6 +766,7 @@ pub fn run() {
             active_platform,
             is_scanning,
             alert_active,
+            session_warning_active,
             selected_chip,
             configs,
             db: db_arc,
@@ -762,81 +778,95 @@ pub fn run() {
             let hk_app = app.handle().clone();
             let mc_app = app.handle().clone();
 
-            // 1. Global Hotkey Thread (+ BIG, - SMALL, Space MUTE)
+            // 1. Non-Intercepting Hotkey Listener (+ BIG, - SMALL, Space MUTE)
+            // Uses GetAsyncKeyState ONLY while an alert or session warning is active so
+            // Spacebar, +, - never get hijacked or blocked in Windows or other apps.
             std::thread::spawn(move || {
-                let manager = GlobalHotKeyManager::new().expect("Failed to init hotkey manager");
-                let hk_big_num = HotKey::new(None, Code::NumpadAdd);
-                let hk_big_eq = HotKey::new(None, Code::Equal);
-                let hk_small_num = HotKey::new(None, Code::NumpadSubtract);
-                let hk_small_min = HotKey::new(None, Code::Minus);
-                let hk_mute = HotKey::new(None, Code::Space);
+                let mut was_monitoring = false;
+                let mut was_space = false;
+                let mut was_big = false;
+                let mut was_small = false;
 
-                let _ = manager.register(hk_big_num);
-                let _ = manager.register(hk_big_eq);
-                let _ = manager.register(hk_small_num);
-                let _ = manager.register(hk_small_min);
-                let _ = manager.register(hk_mute);
+                loop {
+                    let is_alert = *hk_alert.lock().unwrap();
+                    let is_sess = *hk_session_warn.lock().unwrap();
 
-                let receiver = GlobalHotKeyEvent::receiver();
-                while let Ok(event) = receiver.recv() {
-                    if event.state == HotKeyState::Pressed {
-                        let is_alert = *hk_alert.lock().unwrap();
-
-                        if event.id == hk_mute.id() {
-                            *hk_alert.lock().unwrap() = false;
-                            let _ = hk_app.emit("stop-ringing", ());
-                        } else if is_alert
-                            && (event.id == hk_big_num.id() || event.id == hk_big_eq.id())
-                        {
-                            *hk_alert.lock().unwrap() = false;
-                            *hk_suppress.lock().unwrap() =
-                                Instant::now() + Duration::from_millis(1500);
-                            let plat = *hk_platform.lock().unwrap();
-                            let cfg = hk_configs
-                                .lock()
-                                .unwrap()
-                                .get(&plat)
-                                .cloned()
-                                .unwrap_or_default();
-                            let chip = *hk_chip.lock().unwrap();
-
-                            let _ = hk_app.emit("bet-placed", "BIG");
-                            execute_bet_click(plat, &cfg, true, chip);
-                            trigger_bet_prompt(
-                                &hk_app,
-                                &hk_db,
-                                &hk_last_alert,
-                                "BIG",
-                                chip,
-                                "hotkey",
-                            );
-                        } else if is_alert
-                            && (event.id == hk_small_num.id() || event.id == hk_small_min.id())
-                        {
-                            *hk_alert.lock().unwrap() = false;
-                            *hk_suppress.lock().unwrap() =
-                                Instant::now() + Duration::from_millis(1500);
-                            let plat = *hk_platform.lock().unwrap();
-                            let cfg = hk_configs
-                                .lock()
-                                .unwrap()
-                                .get(&plat)
-                                .cloned()
-                                .unwrap_or_default();
-                            let chip = *hk_chip.lock().unwrap();
-
-                            let _ = hk_app.emit("bet-placed", "SMALL");
-                            execute_bet_click(plat, &cfg, false, chip);
-                            trigger_bet_prompt(
-                                &hk_app,
-                                &hk_db,
-                                &hk_last_alert,
-                                "SMALL",
-                                chip,
-                                "hotkey",
-                            );
-                        }
+                    if !is_alert && !is_sess {
+                        was_monitoring = false;
+                        std::thread::sleep(Duration::from_millis(120));
+                        continue;
                     }
+
+                    let space_down = is_vk_down(VK_SPACE);
+                    let big_down = is_vk_down(VK_ADD) || is_vk_down(VK_OEM_PLUS);
+                    let small_down = is_vk_down(VK_SUBTRACT) || is_vk_down(VK_OEM_MINUS);
+
+                    if !was_monitoring {
+                        // Snapshot initial key state when alert begins to avoid held-key triggers
+                        was_monitoring = true;
+                        was_space = space_down;
+                        was_big = big_down;
+                        was_small = small_down;
+                        std::thread::sleep(Duration::from_millis(30));
+                        continue;
+                    }
+
+                    if space_down && !was_space {
+                        *hk_alert.lock().unwrap() = false;
+                        *hk_session_warn.lock().unwrap() = false;
+                        let _ = hk_app.emit("stop-ringing", ());
+                    } else if is_alert && big_down && !was_big {
+                        *hk_alert.lock().unwrap() = false;
+                        *hk_suppress.lock().unwrap() =
+                            Instant::now() + Duration::from_millis(1500);
+                        let plat = *hk_platform.lock().unwrap();
+                        let cfg = hk_configs
+                            .lock()
+                            .unwrap()
+                            .get(&plat)
+                            .cloned()
+                            .unwrap_or_default();
+                        let chip = *hk_chip.lock().unwrap();
+
+                        let _ = hk_app.emit("bet-placed", "BIG");
+                        execute_bet_click(plat, &cfg, true, chip);
+                        trigger_bet_prompt(
+                            &hk_app,
+                            &hk_db,
+                            &hk_last_alert,
+                            "BIG",
+                            chip,
+                            "hotkey",
+                        );
+                    } else if is_alert && small_down && !was_small {
+                        *hk_alert.lock().unwrap() = false;
+                        *hk_suppress.lock().unwrap() =
+                            Instant::now() + Duration::from_millis(1500);
+                        let plat = *hk_platform.lock().unwrap();
+                        let cfg = hk_configs
+                            .lock()
+                            .unwrap()
+                            .get(&plat)
+                            .cloned()
+                            .unwrap_or_default();
+                        let chip = *hk_chip.lock().unwrap();
+
+                        let _ = hk_app.emit("bet-placed", "SMALL");
+                        execute_bet_click(plat, &cfg, false, chip);
+                        trigger_bet_prompt(
+                            &hk_app,
+                            &hk_db,
+                            &hk_last_alert,
+                            "SMALL",
+                            chip,
+                            "hotkey",
+                        );
+                    }
+
+                    was_space = space_down;
+                    was_big = big_down;
+                    was_small = small_down;
+                    std::thread::sleep(Duration::from_millis(30));
                 }
             });
 
