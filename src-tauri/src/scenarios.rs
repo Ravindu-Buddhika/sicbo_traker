@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
 
+/// 30-minute (half hour) sliding window for multi-set vertical scenarios (#2, #9, #10).
+pub const SET_WINDOW_SECS: u64 = 1800;
+
 /// Metadata definition for each scenario rule.
 /// To add a future scenario (e.g. fill ID 1 or add ID 17+), register it here
 /// and add its evaluation rule inside `ScenarioEngine::evaluate`.
@@ -52,8 +55,8 @@ pub fn all_definitions() -> Vec<ScenarioDef> {
         ScenarioDef {
             id: 2,
             code: "VERT2_SETS_3".into(),
-            title: "3 Sets of 2-Verticals (50s)".into(),
-            description: "3 consecutive alternating 2-vertical columns (BB-SS-BB or SS-BB-SS) within 50s gap.".into(),
+            title: "3 Sets of 2-Verticals (30m)".into(),
+            description: "3 consecutive alternating 2-vertical columns (BB-SS-BB or SS-BB-SS) within 30 min gap.".into(),
             category: "Double Verticals".into(),
             triggers_alert: true,
             is_active: true,
@@ -115,8 +118,8 @@ pub fn all_definitions() -> Vec<ScenarioDef> {
         ScenarioDef {
             id: 9,
             code: "VERT3_SETS_3".into(),
-            title: "3 Sets of 3-Verticals (50s)".into(),
-            description: "3 sets of 3-vertical streaks detected within 50s gap.".into(),
+            title: "3 Sets of 3-Verticals (30m)".into(),
+            description: "3 sets of 3-vertical streaks detected within 30 min gap.".into(),
             category: "Triple Verticals".into(),
             triggers_alert: true,
             is_active: true,
@@ -124,8 +127,8 @@ pub fn all_definitions() -> Vec<ScenarioDef> {
         ScenarioDef {
             id: 10,
             code: "VERT3_SETS_4".into(),
-            title: "4 Sets of 3-Verticals (50s)".into(),
-            description: "4th set of 3-vertical streak continues within 50s gap.".into(),
+            title: "4 Sets of 3-Verticals (30m)".into(),
+            description: "4th set of 3-vertical streak continues within 30 min gap.".into(),
             category: "Triple Verticals".into(),
             triggers_alert: false,
             is_active: true,
@@ -190,6 +193,15 @@ pub fn all_definitions() -> Vec<ScenarioDef> {
             title: "Double Triple (T -> T)".into(),
             description: "Two consecutive Triples (T) land back-to-back.".into(),
             category: "After Triple (T)".into(),
+            triggers_alert: true,
+            is_active: true,
+        },
+        ScenarioDef {
+            id: 18,
+            code: "SINGLE_4_BETWEEN_SETS".into(),
+            title: "4 Single Tokens Between Sets".into(),
+            description: "4 single S columns (no SS+) between B sets, or 4 single B columns (no BB+) between S sets.".into(),
+            category: "Single Tokens".into(),
             triggers_alert: true,
             is_active: true,
         },
@@ -272,14 +284,14 @@ impl ScenarioEngine {
 
     pub fn expire_timers(&mut self, now: Instant) {
         if let Some(t) = self.vert2_last_time {
-            if now.saturating_duration_since(t).as_secs() > 50 {
+            if now.saturating_duration_since(t).as_secs() > SET_WINDOW_SECS {
                 self.vert2_sets = 0;
                 self.vert2_last_time = None;
                 self.vert2_last_type = None;
             }
         }
         if let Some(t) = self.vert3_last_time {
-            if now.saturating_duration_since(t).as_secs() > 50 {
+            if now.saturating_duration_since(t).as_secs() > SET_WINDOW_SECS {
                 self.vert3_sets = 0;
                 self.vert3_last_time = None;
             }
@@ -288,14 +300,14 @@ impl ScenarioEngine {
 
     pub fn vert2_remaining(&self, now: Instant) -> u64 {
         match self.vert2_last_time {
-            Some(t) => 50u64.saturating_sub(now.saturating_duration_since(t).as_secs()),
+            Some(t) => SET_WINDOW_SECS.saturating_sub(now.saturating_duration_since(t).as_secs()),
             None => 0,
         }
     }
 
     pub fn vert3_remaining(&self, now: Instant) -> u64 {
         match self.vert3_last_time {
-            Some(t) => 50u64.saturating_sub(now.saturating_duration_since(t).as_secs()),
+            Some(t) => SET_WINDOW_SECS.saturating_sub(now.saturating_duration_since(t).as_secs()),
             None => 0,
         }
     }
@@ -513,23 +525,23 @@ impl ScenarioEngine {
                 }
 
                 // ----------------------------------------------------------
-                // 2. Scenario 2: 3 Sets of 2-Verticals (50s gap)
+                // 2. Scenario 2: 3 Sets of 2-Verticals (30m gap)
                 // ----------------------------------------------------------
                 if (curr_top_char == 'B' || curr_top_char == 'S')
                     && curr_v_streak == 2
                     && !self.vert2_counted_this_col
                 {
                     self.vert2_counted_this_col = true;
-                    let within_50s = self
+                    let within_window = self
                         .vert2_last_time
-                        .map(|t| now.saturating_duration_since(t).as_secs() <= 50)
+                        .map(|t| now.saturating_duration_since(t).as_secs() <= SET_WINDOW_SECS)
                         .unwrap_or(false);
                     let alternating = self
                         .vert2_last_type
                         .map(|prev_t| prev_t != curr_top_char)
                         .unwrap_or(true);
 
-                    if within_50s && alternating {
+                    if within_window && alternating {
                         self.vert2_sets += 1;
                     } else {
                         self.vert2_sets = 1;
@@ -543,7 +555,7 @@ impl ScenarioEngine {
                         push_event(
                             &mut events,
                             2,
-                            format!("3x Double-Vertical Sets (50s) — ended on {}x2", label),
+                            format!("3x Double-Vertical Sets (30m) — ended on {}x2", label),
                         );
                         self.vert2_sets = 0;
                         self.vert2_last_time = None;
@@ -622,19 +634,19 @@ impl ScenarioEngine {
                 }
 
                 // ----------------------------------------------------------
-                // 4. Scenarios 9 & 10: 3-Vertical Sets (3 sets alert, 4th history)
+                // 4. Scenarios 9 & 10: 3-Vertical Sets (3 sets alert, 4th history, 30m gap)
                 // ----------------------------------------------------------
                 if (curr_top_char == 'B' || curr_top_char == 'S')
                     && curr_v_streak == 3
                     && !self.vert3_counted_this_col
                 {
                     self.vert3_counted_this_col = true;
-                    let within_50s = self
+                    let within_window = self
                         .vert3_last_time
-                        .map(|t| now.saturating_duration_since(t).as_secs() <= 50)
+                        .map(|t| now.saturating_duration_since(t).as_secs() <= SET_WINDOW_SECS)
                         .unwrap_or(false);
 
-                    if within_50s {
+                    if within_window {
                         self.vert3_sets += 1;
                     } else {
                         self.vert3_sets = 1;
@@ -646,7 +658,7 @@ impl ScenarioEngine {
                             &mut events,
                             9,
                             format!(
-                                "3x Vertical-3 Sets (50s) — ended on {}x3",
+                                "3x Vertical-3 Sets (30m) — ended on {}x3",
                                 side_label(curr_top_char)
                             ),
                         );
@@ -655,7 +667,7 @@ impl ScenarioEngine {
                             &mut events,
                             10,
                             format!(
-                                "4x Vertical-3 Sets (50s) — ended on {}x3",
+                                "4x Vertical-3 Sets (30m) — ended on {}x3",
                                 side_label(curr_top_char)
                             ),
                         );
@@ -757,6 +769,30 @@ impl ScenarioEngine {
                                 );
                             }
                         }
+                    }
+                }
+
+                // ----------------------------------------------------------
+                // 7. Scenario 18: 4 Single Tokens Between Opposite Sets
+                //    e.g., S -> BB -> S -> BBB -> S -> BB -> S (or mirror with B singles)
+                // ----------------------------------------------------------
+                if new_column_started
+                    && curr_v_streak == 1
+                    && (curr_top_char == 'B' || curr_top_char == 'S')
+                {
+                    let (single_count, saw_other_set) =
+                        count_singles_between_sets(grid, curr_lc, curr_top_char);
+                    if single_count == 4 && saw_other_set {
+                        let other_ch = if curr_top_char == 'B' { 'S' } else { 'B' };
+                        push_event(
+                            &mut events,
+                            18,
+                            format!(
+                                "4 Single {}s between {} sets!",
+                                side_label(curr_top_char),
+                                side_label(other_ch)
+                            ),
+                        );
                     }
                 }
             }
@@ -971,6 +1007,41 @@ fn compute_horizontal_chop(grid: &[[char; 6]], lc: usize) -> usize {
         }
     }
     chop_count
+}
+
+/// Counts consecutive single-token columns (exact depth 1) of `target` walking
+/// right-to-left from `lc`, separated by opposite-side columns.
+/// Returns `(single_count, saw_opposite_multi_set)` where `saw_opposite_multi_set`
+/// is true when at least one separating opposite column has depth >= 2.
+fn count_singles_between_sets(grid: &[[char; 6]], lc: usize, target: char) -> (usize, bool) {
+    let other = if target == 'B' { 'S' } else { 'B' };
+    let mut single_count = 0usize;
+    let mut saw_other_set = false;
+    let mut c = lc;
+
+    loop {
+        let (depth, top) = col_bs_streak(&grid[c]);
+        if top == target {
+            if depth == 1 {
+                single_count += 1;
+            } else {
+                break;
+            }
+        } else if top == other {
+            if depth >= 2 {
+                saw_other_set = true;
+            }
+        } else {
+            break;
+        }
+
+        if c == 0 {
+            break;
+        }
+        c -= 1;
+    }
+
+    (single_count, saw_other_set)
 }
 
 #[cfg(test)]
@@ -1234,5 +1305,87 @@ mod tests {
         g[3][1] = 'T';
         let s4 = engine.evaluate(&g, t0 + Duration::from_secs(5));
         assert!(s4.events.iter().any(|e| e.scenario_id == 17 && e.triggers_alert));
+    }
+
+    #[test]
+    fn scenario_18_four_singles_between_sets() {
+        let mut engine = ScenarioEngine::new(19);
+        let t0 = Instant::now();
+        let mut g = empty_grid(19);
+        engine.evaluate(&g, t0);
+
+        // S -> BB -> S -> BBB -> S -> BB -> S (4th single S fires #18!)
+        g[0][0] = 'S';
+        engine.evaluate(&g, t0 + Duration::from_secs(1));
+        g[1][0] = 'B';
+        engine.evaluate(&g, t0 + Duration::from_secs(2));
+        g[1][1] = 'B';
+        engine.evaluate(&g, t0 + Duration::from_secs(3));
+        g[2][0] = 'S';
+        engine.evaluate(&g, t0 + Duration::from_secs(4));
+        g[3][0] = 'B';
+        engine.evaluate(&g, t0 + Duration::from_secs(5));
+        g[3][1] = 'B';
+        engine.evaluate(&g, t0 + Duration::from_secs(6));
+        g[3][2] = 'B';
+        engine.evaluate(&g, t0 + Duration::from_secs(7));
+        g[4][0] = 'S';
+        engine.evaluate(&g, t0 + Duration::from_secs(8));
+        g[5][0] = 'B';
+        engine.evaluate(&g, t0 + Duration::from_secs(9));
+        g[5][1] = 'B';
+        engine.evaluate(&g, t0 + Duration::from_secs(10));
+        g[6][0] = 'S';
+        let s = engine.evaluate(&g, t0 + Duration::from_secs(11));
+        assert!(s.events.iter().any(|e| e.scenario_id == 18 && e.triggers_alert));
+
+        // 5th single S should NOT re-fire #18
+        g[7][0] = 'B';
+        engine.evaluate(&g, t0 + Duration::from_secs(12));
+        g[7][1] = 'B';
+        engine.evaluate(&g, t0 + Duration::from_secs(13));
+        g[8][0] = 'S';
+        let s5 = engine.evaluate(&g, t0 + Duration::from_secs(14));
+        assert!(!s5.events.iter().any(|e| e.scenario_id == 18));
+    }
+
+    #[test]
+    fn scenario_18_rejects_pure_chop_and_double_target() {
+        let mut engine = ScenarioEngine::new(19);
+        let t0 = Instant::now();
+        let mut g = empty_grid(19);
+        engine.evaluate(&g, t0);
+
+        // Pure chop S-B-S-B-S-B-S (no multi-cell B set) -> must NOT fire #18
+        for (i, ch) in ['S', 'B', 'S', 'B', 'S', 'B', 'S'].iter().enumerate() {
+            g[i][0] = *ch;
+            let s = engine.evaluate(&g, t0 + Duration::from_secs(i as u64 + 1));
+            assert!(!s.events.iter().any(|e| e.scenario_id == 18));
+        }
+    }
+
+    #[test]
+    fn thirty_minute_window_allows_sets_10_minutes_apart() {
+        let mut engine = ScenarioEngine::new(19);
+        let t0 = Instant::now();
+        let mut g = empty_grid(19);
+        engine.evaluate(&g, t0);
+
+        // 3 sets of 2-verticals spaced 10 minutes (600s) apart -> within 30m (1800s) -> fires #2!
+        g[0][0] = 'B';
+        engine.evaluate(&g, t0 + Duration::from_secs(1));
+        g[0][1] = 'B';
+        engine.evaluate(&g, t0 + Duration::from_secs(2));
+
+        g[1][0] = 'S';
+        engine.evaluate(&g, t0 + Duration::from_secs(600));
+        g[1][1] = 'S';
+        engine.evaluate(&g, t0 + Duration::from_secs(601));
+
+        g[2][0] = 'B';
+        engine.evaluate(&g, t0 + Duration::from_secs(1200));
+        g[2][1] = 'B';
+        let s = engine.evaluate(&g, t0 + Duration::from_secs(1201));
+        assert!(s.events.iter().any(|e| e.scenario_id == 2 && e.triggers_alert));
     }
 }

@@ -91,6 +91,7 @@ pub struct AppState {
     pub active_platform: Arc<Mutex<Platform>>,
     pub is_scanning: Arc<Mutex<bool>>,
     pub alert_active: Arc<Mutex<bool>>,
+    pub bet_hotkey_until: Arc<Mutex<Option<Instant>>>,
     pub session_warning_active: Arc<Mutex<bool>>,
     pub selected_chip: Arc<Mutex<i32>>,
     pub configs: Arc<Mutex<HashMap<Platform, CalibrationConfig>>>,
@@ -100,17 +101,23 @@ pub struct AppState {
     pub suppress_mouse_until: Arc<Mutex<Instant>>,
 }
 
-fn ensure_history_window(app: &AppHandle, platform: Platform) -> Result<(), String> {
+fn ensure_history_window(
+    app: &AppHandle,
+    platform: Platform,
+    focus_existing: bool,
+) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("history") {
         let _ = win.show();
-        let _ = win.set_focus();
+        if focus_existing {
+            let _ = win.set_focus();
+        }
         return Ok(());
     }
 
     let url_path = format!("index.html?view=history&platform={}", platform.code());
     WebviewWindowBuilder::new(app, "history", WebviewUrl::App(url_path.into()))
         .title(format!("Live Detection History — {}", platform.display_name()))
-        .inner_size(440.0, 540.0)
+        .inner_size(450.0, 560.0)
         .position(500.0, 60.0)
         .always_on_top(true)
         .decorations(true)
@@ -212,7 +219,7 @@ async fn open_play_session(
     }
 
     // 3. Open / focus Live Detection History window (latest on top, standard desktop title bar)
-    ensure_history_window(&app, target)?;
+    ensure_history_window(&app, target, false)?;
 
     Ok(())
 }
@@ -220,7 +227,7 @@ async fn open_play_session(
 #[tauri::command]
 async fn open_history_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let platform = *state.active_platform.lock().unwrap();
-    ensure_history_window(&app, platform)
+    ensure_history_window(&app, platform, true)
 }
 
 #[tauri::command]
@@ -450,39 +457,91 @@ fn clear_history(
     Ok(deleted)
 }
 
-fn execute_bet_click(platform: Platform, cfg: &CalibrationConfig, is_big: bool, chip_val: i32) {
+fn click_at(enigo: &mut Enigo, x: i32, y: i32) {
+    let _ = enigo.move_mouse(x, y, Coordinate::Abs);
+    std::thread::sleep(Duration::from_millis(45));
+    let _ = enigo.button(Button::Left, Direction::Press);
+    std::thread::sleep(Duration::from_millis(45));
+    let _ = enigo.button(Button::Left, Direction::Release);
+}
+
+fn execute_bet_click(
+    app: &AppHandle,
+    platform: Platform,
+    cfg: &CalibrationConfig,
+    is_big: bool,
+    chip_val: i32,
+) -> Result<(), String> {
     let target_box = if is_big { &cfg.btn_big } else { &cfg.btn_small };
+    if target_box.x == 0 && target_box.y == 0 {
+        return Err(format!(
+            "{} box not calibrated! Click Setup to calibrate first.",
+            if is_big { "BIG" } else { "SMALL" }
+        ));
+    }
+
     let Some(target_chip) = cfg.chip_point(chip_val) else {
-        return;
+        return Err(format!(
+            "Chip [{}] not calibrated! Click Setup to calibrate first.",
+            chip_val
+        ));
     };
 
-    if target_box.x == 0 && target_box.y == 0 {
-        return;
+    // Focus the Game browser window first so Windows WebView2 doesn't swallow
+    // the first click just to activate the window.
+    if let Some(game_win) = app.get_webview_window("game") {
+        let _ = game_win.show();
+        let _ = game_win.set_focus();
+        std::thread::sleep(Duration::from_millis(90));
     }
 
-    if let Ok(mut enigo) = Enigo::new(&Settings::default()) {
-        if platform.click_chip_first() {
-            // LS Bet: select chip first, then click BIG / SMALL spot
-            let _ = enigo.move_mouse(target_chip.x, target_chip.y, Coordinate::Abs);
-            std::thread::sleep(Duration::from_millis(40));
-            let _ = enigo.button(Button::Left, Direction::Click);
+    let mut enigo =
+        Enigo::new(&Settings::default()).map_err(|e| format!("Mouse control error: {}", e))?;
 
-            std::thread::sleep(Duration::from_millis(150));
-            let _ = enigo.move_mouse(target_box.x, target_box.y, Coordinate::Abs);
-            std::thread::sleep(Duration::from_millis(40));
-            let _ = enigo.button(Button::Left, Direction::Click);
-        } else {
-            // 1xBet: click BIG / SMALL box first, then click chip
-            let _ = enigo.move_mouse(target_box.x, target_box.y, Coordinate::Abs);
-            std::thread::sleep(Duration::from_millis(40));
-            let _ = enigo.button(Button::Left, Direction::Click);
-
-            std::thread::sleep(Duration::from_millis(150));
-            let _ = enigo.move_mouse(target_chip.x, target_chip.y, Coordinate::Abs);
-            std::thread::sleep(Duration::from_millis(40));
-            let _ = enigo.button(Button::Left, Direction::Click);
-        }
+    if platform.click_chip_first() {
+        // LS Bet: select chip first, then click BIG / SMALL spot
+        click_at(&mut enigo, target_chip.x, target_chip.y);
+        std::thread::sleep(Duration::from_millis(200));
+        click_at(&mut enigo, target_box.x, target_box.y);
+    } else {
+        // 1xBet: click BIG / SMALL box first, then click chip
+        click_at(&mut enigo, target_box.x, target_box.y);
+        std::thread::sleep(Duration::from_millis(200));
+        click_at(&mut enigo, target_chip.x, target_chip.y);
     }
+
+    Ok(())
+}
+
+#[tauri::command]
+fn place_quick_bet(app: AppHandle, state: State<'_, AppState>, side: String) -> Result<(), String> {
+    let is_big = side.eq_ignore_ascii_case("BIG");
+    let side_label = if is_big { "BIG" } else { "SMALL" };
+    *state.alert_active.lock().unwrap() = false;
+    *state.bet_hotkey_until.lock().unwrap() = None;
+    *state.suppress_mouse_until.lock().unwrap() = Instant::now() + Duration::from_millis(1600);
+
+    let plat = *state.active_platform.lock().unwrap();
+    let cfg = state
+        .configs
+        .lock()
+        .unwrap()
+        .get(&plat)
+        .cloned()
+        .unwrap_or_default();
+    let chip = *state.selected_chip.lock().unwrap();
+
+    execute_bet_click(&app, plat, &cfg, is_big, chip)?;
+    let _ = app.emit("bet-placed", side_label);
+    trigger_bet_prompt(
+        &app,
+        &state.db,
+        &state.last_alert,
+        side_label,
+        chip,
+        "hotkey",
+    );
+    Ok(())
 }
 
 fn trigger_bet_prompt(
@@ -542,6 +601,7 @@ async fn toggle_scanning(
     if start {
         let is_scanning = state.is_scanning.clone();
         let alert_active = state.alert_active.clone();
+        let bet_hotkey_until = state.bet_hotkey_until.clone();
         let session_warn_flag = state.session_warning_active.clone();
         let configs = state.configs.clone();
         let db_arc = state.db.clone();
@@ -674,6 +734,8 @@ async fn toggle_scanning(
                                             alert_record_id = rec_id;
 
                                             *alert_active.lock().unwrap() = true;
+                                            *bet_hotkey_until.lock().unwrap() =
+                                                Some(Instant::now() + Duration::from_secs(30));
                                             if let Some(rid) = rec_id {
                                                 *last_alert_arc.lock().unwrap() =
                                                     Some(ActiveAlertContext {
@@ -684,8 +746,8 @@ async fn toggle_scanning(
                                                         bet_prompted: false,
                                                     });
                                             }
-                                            // Ensure Live History window is visible when an alert hits
-                                            let _ = ensure_history_window(&app, target);
+                                            // Ensure Live History window is visible WITHOUT stealing focus from game
+                                            let _ = ensure_history_window(&app, target, false);
                                         }
                                     }
 
@@ -716,6 +778,7 @@ async fn toggle_scanning(
         });
     } else {
         *state.alert_active.lock().unwrap() = false;
+        *state.bet_hotkey_until.lock().unwrap() = None;
         *state.session_warning_active.lock().unwrap() = false;
     }
 
@@ -732,6 +795,7 @@ pub fn run() {
     let active_platform = Arc::new(Mutex::new(Platform::OneXBet));
     let is_scanning = Arc::new(Mutex::new(false));
     let alert_active = Arc::new(Mutex::new(false));
+    let bet_hotkey_until: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
     let session_warning_active = Arc::new(Mutex::new(false));
     let selected_chip = Arc::new(Mutex::new(50));
     let configs: Arc<Mutex<HashMap<Platform, CalibrationConfig>>> =
@@ -743,7 +807,9 @@ pub fn run() {
 
     // Clones for non-intercepting alert hotkey monitor thread
     let hk_platform = active_platform.clone();
+    let hk_scanning = is_scanning.clone();
     let hk_alert = alert_active.clone();
+    let hk_bet_until = bet_hotkey_until.clone();
     let hk_session_warn = session_warning_active.clone();
     let hk_chip = selected_chip.clone();
     let hk_configs = configs.clone();
@@ -766,6 +832,7 @@ pub fn run() {
             active_platform,
             is_scanning,
             alert_active,
+            bet_hotkey_until,
             session_warning_active,
             selected_chip,
             configs,
@@ -779,8 +846,11 @@ pub fn run() {
             let mc_app = app.handle().clone();
 
             // 1. Non-Intercepting Hotkey Listener (+ BIG, - SMALL, Space MUTE)
-            // Uses GetAsyncKeyState ONLY while an alert or session warning is active so
-            // Spacebar, +, - never get hijacked or blocked in Windows or other apps.
+            // Uses GetAsyncKeyState without RegisterHotKey so Space/+/=/- are NEVER
+            // hijacked from Windows or other apps.
+            // - Space stops active alerts & session warnings (without disarming +/- bets!)
+            // - +/- work during an active alert OR within 30s after an alert (even after Space mute)
+            // - Numpad +/- also work anytime while scanning is ON for quick manual betting
             std::thread::spawn(move || {
                 let mut was_monitoring = false;
                 let mut was_space = false;
@@ -788,21 +858,31 @@ pub fn run() {
                 let mut was_small = false;
 
                 loop {
+                    let scanning = *hk_scanning.lock().unwrap();
                     let is_alert = *hk_alert.lock().unwrap();
                     let is_sess = *hk_session_warn.lock().unwrap();
+                    let bet_window_open = {
+                        let guard = hk_bet_until.lock().unwrap();
+                        guard.map(|until| Instant::now() < until).unwrap_or(false)
+                    };
 
-                    if !is_alert && !is_sess {
+                    if !scanning && !is_alert && !is_sess && !bet_window_open {
                         was_monitoring = false;
                         std::thread::sleep(Duration::from_millis(120));
                         continue;
                     }
 
                     let space_down = is_vk_down(VK_SPACE);
-                    let big_down = is_vk_down(VK_ADD) || is_vk_down(VK_OEM_PLUS);
-                    let small_down = is_vk_down(VK_SUBTRACT) || is_vk_down(VK_OEM_MINUS);
+                    let num_big_down = is_vk_down(VK_ADD);
+                    let num_small_down = is_vk_down(VK_SUBTRACT);
+                    let eq_big_down = is_vk_down(VK_OEM_PLUS);
+                    let min_small_down = is_vk_down(VK_OEM_MINUS);
+
+                    let allow_all_bet_keys = is_alert || bet_window_open;
+                    let big_down = num_big_down || (allow_all_bet_keys && eq_big_down);
+                    let small_down = num_small_down || (allow_all_bet_keys && min_small_down);
 
                     if !was_monitoring {
-                        // Snapshot initial key state when alert begins to avoid held-key triggers
                         was_monitoring = true;
                         was_space = space_down;
                         was_big = big_down;
@@ -811,14 +891,15 @@ pub fn run() {
                         continue;
                     }
 
-                    if space_down && !was_space {
+                    if (is_alert || is_sess) && space_down && !was_space {
                         *hk_alert.lock().unwrap() = false;
                         *hk_session_warn.lock().unwrap() = false;
                         let _ = hk_app.emit("stop-ringing", ());
-                    } else if is_alert && big_down && !was_big {
+                    } else if big_down && !was_big {
                         *hk_alert.lock().unwrap() = false;
+                        *hk_bet_until.lock().unwrap() = None;
                         *hk_suppress.lock().unwrap() =
-                            Instant::now() + Duration::from_millis(1500);
+                            Instant::now() + Duration::from_millis(1600);
                         let plat = *hk_platform.lock().unwrap();
                         let cfg = hk_configs
                             .lock()
@@ -828,20 +909,27 @@ pub fn run() {
                             .unwrap_or_default();
                         let chip = *hk_chip.lock().unwrap();
 
-                        let _ = hk_app.emit("bet-placed", "BIG");
-                        execute_bet_click(plat, &cfg, true, chip);
-                        trigger_bet_prompt(
-                            &hk_app,
-                            &hk_db,
-                            &hk_last_alert,
-                            "BIG",
-                            chip,
-                            "hotkey",
-                        );
-                    } else if is_alert && small_down && !was_small {
+                        match execute_bet_click(&hk_app, plat, &cfg, true, chip) {
+                            Ok(()) => {
+                                let _ = hk_app.emit("bet-placed", "BIG");
+                                trigger_bet_prompt(
+                                    &hk_app,
+                                    &hk_db,
+                                    &hk_last_alert,
+                                    "BIG",
+                                    chip,
+                                    "hotkey",
+                                );
+                            }
+                            Err(msg) => {
+                                let _ = hk_app.emit("bet-error", msg);
+                            }
+                        }
+                    } else if small_down && !was_small {
                         *hk_alert.lock().unwrap() = false;
+                        *hk_bet_until.lock().unwrap() = None;
                         *hk_suppress.lock().unwrap() =
-                            Instant::now() + Duration::from_millis(1500);
+                            Instant::now() + Duration::from_millis(1600);
                         let plat = *hk_platform.lock().unwrap();
                         let cfg = hk_configs
                             .lock()
@@ -851,16 +939,22 @@ pub fn run() {
                             .unwrap_or_default();
                         let chip = *hk_chip.lock().unwrap();
 
-                        let _ = hk_app.emit("bet-placed", "SMALL");
-                        execute_bet_click(plat, &cfg, false, chip);
-                        trigger_bet_prompt(
-                            &hk_app,
-                            &hk_db,
-                            &hk_last_alert,
-                            "SMALL",
-                            chip,
-                            "hotkey",
-                        );
+                        match execute_bet_click(&hk_app, plat, &cfg, false, chip) {
+                            Ok(()) => {
+                                let _ = hk_app.emit("bet-placed", "SMALL");
+                                trigger_bet_prompt(
+                                    &hk_app,
+                                    &hk_db,
+                                    &hk_last_alert,
+                                    "SMALL",
+                                    chip,
+                                    "hotkey",
+                                );
+                            }
+                            Err(msg) => {
+                                let _ = hk_app.emit("bet-error", msg);
+                            }
+                        }
                     }
 
                     was_space = space_down;
@@ -964,6 +1058,7 @@ pub fn run() {
             save_calibration,
             set_selected_chip,
             dismiss_alert,
+            place_quick_bet,
             toggle_scanning,
             get_db_status,
             reconnect_db,
