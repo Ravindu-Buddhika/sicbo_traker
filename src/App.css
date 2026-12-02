@@ -873,16 +873,83 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 48px;
-  height: 34px;
+  min-width: 52px;
+  height: 36px;
   padding: 0 10px;
-  border-radius: 8px;
-  background: #0f172a;
-  color: #ffffff;
-  font-size: 17px;
-  font-weight: 800;
+  border-radius: 9px;
+  background: #ffffff;
+  color: #16a34a;
+  border: 2px solid #16a34a;
+  font-size: 18px;
+  font-weight: 900;
   letter-spacing: -0.02em;
   flex-shrink: 0;
+  box-shadow: 0 1px 2px rgba(22, 163, 74, 0.14);
+}
+
+.history-id-badge:hover {
+  background: #f0fdf4;
+  transform: translateY(-1px);
+}
+
+.history-id-badge.static {
+  cursor: default;
+}
+
+.history-id-badge.static:hover {
+  transform: none;
+  background: #ffffff;
+}
+
+.history-id-strip {
+  background: #ffffff;
+  border-bottom: 1px solid var(--border);
+  padding: 8px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.id-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #15803d;
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.id-filter-pill:hover {
+  background: #f0fdf4;
+  border-color: #16a34a;
+}
+
+.id-filter-pill.active {
+  background: #16a34a;
+  color: #ffffff;
+  border-color: #16a34a;
+}
+
+.id-pill-count {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.08);
+}
+
+.id-filter-pill.active .id-pill-count {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.history-selected-banner {
+  background: #f0fdf4;
+  border-bottom: 1px solid #bbf7d0;
+  padding: 10px 14px;
 }
 
 .history-item-time {

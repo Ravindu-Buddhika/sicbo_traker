@@ -10,6 +10,7 @@ import {
   ScanStatus,
   SessionWarningPayload,
   formatChip,
+  formatCountdown,
 } from "../types/tracker";
 
 interface OverlayProps {
@@ -210,6 +211,11 @@ export default function OverlayView({ platform }: OverlayProps) {
       setTimeout(() => setAlertReason(""), 2800);
     });
 
+    const unlistenBetErr = listen<string>("bet-error", (event) => {
+      setAlertReason(`⚠️ ${event.payload}`);
+      setTimeout(() => setAlertReason(""), 4000);
+    });
+
     const unlistenPrompt = listen<BetPromptPayload>("bet-result-prompt", (event) => {
       stopRinging();
       setBetPrompt(event.payload);
@@ -228,6 +234,7 @@ export default function OverlayView({ platform }: OverlayProps) {
       unlistenScan.then((f) => f());
       unlistenStop.then((f) => f());
       unlistenBet.then((f) => f());
+      unlistenBetErr.then((f) => f());
       unlistenPrompt.then((f) => f());
       unlistenSession.then((f) => f());
     };
@@ -504,20 +511,20 @@ export default function OverlayView({ platform }: OverlayProps) {
               </span>
             </div>
             <div className="ov-stat-row">
-              <span className="ov-stat-label">2-Vert Sets (#2)</span>
+              <span className="ov-stat-label">2-Vert Sets (#2 • 30m)</span>
               <span className="ov-stat-val">
                 {status.vert2_sets} / 3
                 {status.vert2_sets > 0 && status.vert2_remaining_secs > 0
-                  ? ` (${status.vert2_remaining_secs}s)`
+                  ? ` (${formatCountdown(status.vert2_remaining_secs)})`
                   : ""}
               </span>
             </div>
             <div className="ov-stat-row">
-              <span className="ov-stat-label">3-Vert Sets (#9)</span>
+              <span className="ov-stat-label">3-Vert Sets (#9 • 30m)</span>
               <span className="ov-stat-val">
                 {status.vert3_sets} / 3
                 {status.vert3_sets > 0 && status.vert3_remaining_secs > 0
-                  ? ` (${status.vert3_remaining_secs}s)`
+                  ? ` (${formatCountdown(status.vert3_remaining_secs)})`
                   : ""}
               </span>
             </div>

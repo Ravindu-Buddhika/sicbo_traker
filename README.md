@@ -37,15 +37,15 @@ A lightweight Windows desktop application built with **Tauri v2 (Rust + React/Ty
 | ID | Rule | Alert | History |
 | :---: | :--- | :---: | :---: |
 | **1** | Reserved (Empty slot for future rules) | — | — |
-| **2** | **3 Sets of 2-Verticals** (`BB → SS → BB` or `SS → BB → SS`) within 50s gap | Yes | Yes |
+| **2** | **3 Sets of 2-Verticals** (`BB → SS → BB` or `SS → BB → SS`) within 30 min gap | Yes | Yes |
 | **3** | **Horizontal Chop 4** (`B-S-B-S` / `S-B-S-B`) | Yes | Yes |
 | **4** | **Horizontal Chop 5+ Continuation** (5, 6, 7+ chop) | No | Yes |
 | **5** | **Chop Break — 2 Down** (4+ chop breaks with exact 2 vertical cells) | No | Yes |
 | **6** | **Chop Break — 3 Down** (4+ chop breaks with exact 3 vertical cells) | No | Yes |
 | **7** | **Post-Break Next Column = 1** (column immediately after chop break has height 1) | No | Yes |
 | **8** | **Post-Break Next Column = 2** (column immediately after chop break has height 2) | No | Yes |
-| **9** | **3 Sets of 3-Verticals** within 50s gap | Yes | Yes |
-| **10** | **4 Sets of 3-Verticals** within 50s gap | No | Yes |
+| **9** | **3 Sets of 3-Verticals** within 30 min gap | Yes | Yes |
+| **10** | **4 Sets of 3-Verticals** within 30 min gap | No | Yes |
 | **11** | **4 Vertical Streak** (`BBBB` or `SSSS`) | Yes | Yes |
 | **12** | **Vertical Streak 5+ Continuation** (5 or 6 vertical cells) | No | Yes |
 | **13** | **After Triple (`T`) → 3 Verticals** | Yes | Yes |
@@ -53,6 +53,7 @@ A lightweight Windows desktop application built with **Tauri v2 (Rust + React/Ty
 | **15** | **After Triple (`T`) → 5 Verticals** | No | Yes |
 | **16** | **After Triple (`T`) → 6 Verticals** | No | Yes |
 | **17** | **Double Triple (`T → T`) Back-to-Back** | Yes | Yes |
+| **18** | **4 Single Tokens Between Sets** (`S` singles between `B` sets, or `B` singles between `S` sets) | Yes | Yes |
 
 > **Session / Roadmap Lost Warning**: When scanning is active and the game roadmap disappears (e.g., kicked out to login/home screen) for 5 seconds or receives no updates for 3 minutes, a distinct warning chime plays in the Overlay with a quick **Reload Game** button (not saved to MySQL).
 

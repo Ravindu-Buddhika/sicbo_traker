@@ -111,6 +111,12 @@ export const DASHBOARD_SCENARIO_GROUPS: ScenarioGroupConfig[] = [
     subtitle: "Scenarios #13 – #17",
     scenarioIds: [13, 14, 15, 16, 17],
   },
+  {
+    id: "single-tokens-between-sets",
+    title: "Single Tokens Between Sets",
+    subtitle: "Scenario #18",
+    scenarioIds: [18],
+  },
 ];
 
 export interface PlatformMeta {
@@ -160,15 +166,21 @@ export const PLATFORMS: Record<PlatformCode, PlatformMeta> = {
 };
 
 export const WHAT_WE_CHECK_ITEMS: string[] = [
-  "3 sets of Double Verticals within 50s (ID #2)",
+  "3 sets of Double Verticals within 30 min (ID #2)",
   "Horizontal Chop 4 Alert & 5+ Continuations (ID #3, #4)",
   "Chop Breaks with 2 Down / 3 Down & Post-Break 1 / 2 (ID #5–#8)",
-  "3 & 4 Sets of Triple Verticals within 50s (ID #9, #10)",
+  "3 & 4 Sets of Triple Verticals within 30 min (ID #9, #10)",
   "4 Vertical Streak Alert & 5+ Continuations (ID #11, #12)",
-  "After Triple (T) -> 3, 4, 5, 6 Vertical Runs (ID #13–#16)",
-  "Double Triple (T -> T) Back-to-Back Alert (ID #17)",
+  "After Triple (T) -> 3–6 Verticals & Double Triple T->T (ID #13–#17)",
+  "4 Single Tokens (S or B) Between Opposite Sets (ID #18)",
 ];
 
 export function formatChip(val: number): string {
   return val >= 1000 ? `${val / 1000}K` : `${val}`;
+}
+
+export function formatCountdown(secs: number): string {
+  const m = Math.floor(secs / 60);
+  const s = secs % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
 }
