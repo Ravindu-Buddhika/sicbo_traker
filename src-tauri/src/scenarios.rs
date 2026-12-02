@@ -205,6 +205,24 @@ pub fn all_definitions() -> Vec<ScenarioDef> {
             triggers_alert: true,
             is_active: true,
         },
+        ScenarioDef {
+            id: 19,
+            code: "VERT_PATTERN_4_3_2".into(),
+            title: "4 → 3 → 2 Vertical Pattern".into(),
+            description: "Consecutive columns of exact heights 4, then 3, then 2 with no gaps in between.".into(),
+            category: "4-3-2 / 3-4-2 Patterns".into(),
+            triggers_alert: true,
+            is_active: true,
+        },
+        ScenarioDef {
+            id: 20,
+            code: "VERT_PATTERN_3_4_2".into(),
+            title: "3 → 4 → 2 Vertical Pattern".into(),
+            description: "Consecutive columns of exact heights 3, then 4, then 2 with no gaps in between.".into(),
+            category: "4-3-2 / 3-4-2 Patterns".into(),
+            triggers_alert: true,
+            is_active: true,
+        },
     ]
 }
 
@@ -261,6 +279,9 @@ pub struct ScenarioEngine {
 
     // Scenarios 13..16: After T -> 3, 4, 5, 6 verticals
     after_t: AfterTState,
+
+    // Scenarios 19..20: Consecutive 4-3-2 and 3-4-2 vertical patterns
+    pattern_432_logged_this_col: bool,
 }
 
 impl ScenarioEngine {
@@ -279,6 +300,7 @@ impl ScenarioEngine {
             vert3_counted_this_col: false,
             vert_logged_depth: 0,
             after_t: AfterTState::Idle,
+            pattern_432_logged_this_col: false,
         }
     }
 
@@ -425,6 +447,7 @@ impl ScenarioEngine {
                     self.vert2_counted_this_col = false;
                     self.vert3_counted_this_col = false;
                     self.vert_logged_depth = 0;
+                    self.pattern_432_logged_this_col = false;
 
                     // Scenario 2 chain check: previous column must have ended at exact depth 2
                     if self.vert2_sets > 0 {
@@ -795,6 +818,53 @@ impl ScenarioEngine {
                         );
                     }
                 }
+
+                // ----------------------------------------------------------
+                // 8. Scenarios 19 & 20: Consecutive 4-3-2 and 3-4-2 Vertical Patterns
+                //    Strict consecutive B/S columns with zero interruptions in between.
+                // ----------------------------------------------------------
+                if (curr_top_char == 'B' || curr_top_char == 'S')
+                    && curr_v_streak == 2
+                    && curr_total_depth == 2
+                    && !self.pattern_432_logged_this_col
+                    && curr_lc >= 2
+                {
+                    let (d_m2, top_m2) = col_bs_streak(&grid[curr_lc - 2]);
+                    let (tot_m2, _) = col_depth_and_last(&grid[curr_lc - 2]);
+                    let (d_m1, top_m1) = col_bs_streak(&grid[curr_lc - 1]);
+                    let (tot_m1, _) = col_depth_and_last(&grid[curr_lc - 1]);
+
+                    let pure_alternating = (top_m2 == 'B' || top_m2 == 'S')
+                        && (top_m1 == 'B' || top_m1 == 'S')
+                        && top_m2 != top_m1
+                        && top_m1 != curr_top_char
+                        && d_m2 == tot_m2
+                        && d_m1 == tot_m1;
+
+                    if pure_alternating {
+                        if d_m2 == 4 && d_m1 == 3 {
+                            self.pattern_432_logged_this_col = true;
+                            push_event(
+                                &mut events,
+                                19,
+                                format!(
+                                    "4-3-2 Pattern! ({}×4 → {}×3 → {}×2)",
+                                    top_m2, top_m1, curr_top_char
+                                ),
+                            );
+                        } else if d_m2 == 3 && d_m1 == 4 {
+                            self.pattern_432_logged_this_col = true;
+                            push_event(
+                                &mut events,
+                                20,
+                                format!(
+                                    "3-4-2 Pattern! ({}×3 → {}×4 → {}×2)",
+                                    top_m2, top_m1, curr_top_char
+                                ),
+                            );
+                        }
+                    }
+                }
             }
         }
 
@@ -813,6 +883,7 @@ impl ScenarioEngine {
         self.vert3_counted_this_col = false;
         self.vert_logged_depth = 0;
         self.after_t = AfterTState::Idle;
+        self.pattern_432_logged_this_col = false;
     }
 
     fn current_status(
@@ -1387,5 +1458,73 @@ mod tests {
         g[2][1] = 'B';
         let s = engine.evaluate(&g, t0 + Duration::from_secs(1201));
         assert!(s.events.iter().any(|e| e.scenario_id == 2 && e.triggers_alert));
+    }
+
+    #[test]
+    fn scenario_19_vertical_4_3_2_pattern() {
+        let mut engine = ScenarioEngine::new(19);
+        let t0 = Instant::now();
+        let mut g = empty_grid(19);
+        engine.evaluate(&g, t0);
+
+        // Col 0: 4x B
+        for r in 0..4 {
+            g[0][r] = 'B';
+            engine.evaluate(&g, t0 + Duration::from_secs(r as u64 + 1));
+        }
+        // Col 1: 3x S
+        for r in 0..3 {
+            g[1][r] = 'S';
+            engine.evaluate(&g, t0 + Duration::from_secs(10 + r as u64));
+        }
+        // Col 2: 2x B -> triggers #19 (Alert + History)!
+        g[2][0] = 'B';
+        let s1 = engine.evaluate(&g, t0 + Duration::from_secs(20));
+        assert!(!s1.events.iter().any(|e| e.scenario_id == 19));
+        g[2][1] = 'B';
+        let s2 = engine.evaluate(&g, t0 + Duration::from_secs(21));
+        assert!(s2.events.iter().any(|e| e.scenario_id == 19 && e.triggers_alert));
+        assert!(!s2.events.iter().any(|e| e.scenario_id == 20));
+    }
+
+    #[test]
+    fn scenario_20_vertical_3_4_2_pattern_and_no_gap_rule() {
+        let mut engine = ScenarioEngine::new(18);
+        let t0 = Instant::now();
+        let mut g = empty_grid(18);
+        engine.evaluate(&g, t0);
+
+        // Col 0: 3x S
+        for r in 0..3 {
+            g[0][r] = 'S';
+            engine.evaluate(&g, t0 + Duration::from_secs(r as u64 + 1));
+        }
+        // Col 1: 4x B
+        for r in 0..4 {
+            g[1][r] = 'B';
+            engine.evaluate(&g, t0 + Duration::from_secs(10 + r as u64));
+        }
+        // Col 2: 2x S -> triggers #20 (Alert + History)!
+        g[2][0] = 'S';
+        engine.evaluate(&g, t0 + Duration::from_secs(20));
+        g[2][1] = 'S';
+        let s = engine.evaluate(&g, t0 + Duration::from_secs(21));
+        assert!(s.events.iter().any(|e| e.scenario_id == 20 && e.triggers_alert));
+        assert!(!s.events.iter().any(|e| e.scenario_id == 19));
+
+        // Col 3: 5x B, Col 4: 3x S, Col 5: 2x B -> 5-3-2 must NOT trigger #19!
+        for r in 0..5 {
+            g[3][r] = 'B';
+            engine.evaluate(&g, t0 + Duration::from_secs(30 + r as u64));
+        }
+        for r in 0..3 {
+            g[4][r] = 'S';
+            engine.evaluate(&g, t0 + Duration::from_secs(40 + r as u64));
+        }
+        g[5][0] = 'B';
+        engine.evaluate(&g, t0 + Duration::from_secs(50));
+        g[5][1] = 'B';
+        let s_no = engine.evaluate(&g, t0 + Duration::from_secs(51));
+        assert!(!s_no.events.iter().any(|e| e.scenario_id == 19 || e.scenario_id == 20));
     }
 }

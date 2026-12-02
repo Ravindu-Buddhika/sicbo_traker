@@ -313,7 +313,7 @@ export default function DashboardView() {
           </div>
         </div>
         <div style={{ fontSize: "12px", color: "#64748b" }}>
-          Scenario #1 is reserved (empty) • Showing Scenarios #2 – #18
+          Scenario #1 is reserved (empty) • Showing Scenarios #2 – #20
         </div>
       </div>
 

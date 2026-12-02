@@ -117,6 +117,12 @@ export const DASHBOARD_SCENARIO_GROUPS: ScenarioGroupConfig[] = [
     subtitle: "Scenario #18",
     scenarioIds: [18],
   },
+  {
+    id: "vertical-432-342",
+    title: "4 → 3 → 2 & 3 → 4 → 2 Vertical Patterns",
+    subtitle: "Scenarios #19 – #20",
+    scenarioIds: [19, 20],
+  },
 ];
 
 export interface PlatformMeta {
@@ -167,8 +173,8 @@ export const PLATFORMS: Record<PlatformCode, PlatformMeta> = {
 
 export const WHAT_WE_CHECK_ITEMS: string[] = [
   "3 sets of Double Verticals within 30 min (ID #2)",
-  "Horizontal Chop 4 Alert & 5+ Continuations (ID #3, #4)",
-  "Chop Breaks with 2 Down / 3 Down & Post-Break 1 / 2 (ID #5–#8)",
+  "4 → 3 → 2 and 3 → 4 → 2 Consecutive Vertical Patterns (ID #19, #20)",
+  "Horizontal Chop 4 Alert, 5+ Continuations & Breaks (ID #3–#8)",
   "3 & 4 Sets of Triple Verticals within 30 min (ID #9, #10)",
   "4 Vertical Streak Alert & 5+ Continuations (ID #11, #12)",
   "After Triple (T) -> 3–6 Verticals & Double Triple T->T (ID #13–#17)",

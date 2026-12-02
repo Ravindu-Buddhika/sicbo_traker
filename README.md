@@ -32,7 +32,7 @@ A lightweight Windows desktop application built with **Tauri v2 (Rust + React/Ty
 
 ---
 
-## Tracked Scenarios (IDs 1–16)
+## Tracked Scenarios (IDs 1–20)
 
 | ID | Rule | Alert | History |
 | :---: | :--- | :---: | :---: |
@@ -54,6 +54,8 @@ A lightweight Windows desktop application built with **Tauri v2 (Rust + React/Ty
 | **16** | **After Triple (`T`) → 6 Verticals** | No | Yes |
 | **17** | **Double Triple (`T → T`) Back-to-Back** | Yes | Yes |
 | **18** | **4 Single Tokens Between Sets** (`S` singles between `B` sets, or `B` singles between `S` sets) | Yes | Yes |
+| **19** | **4 → 3 → 2 Vertical Pattern** (consecutive heights 4, 3, 2 with no gaps) | Yes | Yes |
+| **20** | **3 → 4 → 2 Vertical Pattern** (consecutive heights 3, 4, 2 with no gaps) | Yes | Yes |
 
 > **Session / Roadmap Lost Warning**: When scanning is active and the game roadmap disappears (e.g., kicked out to login/home screen) for 5 seconds or receives no updates for 3 minutes, a distinct warning chime plays in the Overlay with a quick **Reload Game** button (not saved to MySQL).
 
