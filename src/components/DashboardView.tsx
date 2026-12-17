@@ -23,6 +23,7 @@ export default function DashboardView() {
   const [confirmClear, setConfirmClear] = useState(false);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<string>("");
+  const [mutedScenarioIds, setMutedScenarioIds] = useState<number[]>([]);
 
   const refreshDbStatus = useCallback(async () => {
     try {
@@ -65,7 +66,46 @@ export default function DashboardView() {
     if (!selectedPlatform) return;
     loadPlatformData(selectedPlatform);
     setConfirmClear(false);
+
+    // Load saved muted scenarios for this platform and sync to backend
+    try {
+      const saved = localStorage.getItem(`sicbo_muted_${selectedPlatform}`);
+      if (saved) {
+        const parsed: number[] = JSON.parse(saved);
+        setMutedScenarioIds(parsed);
+        parsed.forEach((id) => {
+          invoke("set_scenario_muted", {
+            platform: selectedPlatform,
+            scenarioId: id,
+            muted: true,
+          }).catch(console.error);
+        });
+      } else {
+        invoke<number[]>("get_muted_scenarios", { platform: selectedPlatform })
+          .then(setMutedScenarioIds)
+          .catch(console.error);
+      }
+    } catch {
+      setMutedScenarioIds([]);
+    }
   }, [selectedPlatform, loadPlatformData]);
+
+  const handleToggleMute = async (scenarioId: number) => {
+    if (!selectedPlatform) return;
+    const isCurrentlyMuted = mutedScenarioIds.includes(scenarioId);
+    const nextMuted = !isCurrentlyMuted;
+    try {
+      const updated = await invoke<number[]>("set_scenario_muted", {
+        platform: selectedPlatform,
+        scenarioId,
+        muted: nextMuted,
+      });
+      setMutedScenarioIds(updated);
+      localStorage.setItem(`sicbo_muted_${selectedPlatform}`, JSON.stringify(updated));
+    } catch (err) {
+      console.error("Failed toggling scenario mute:", err);
+    }
+  };
 
   useEffect(() => {
     const unlistenHist = listen("history-updated", () => {
@@ -361,7 +401,39 @@ export default function DashboardView() {
                           <span className="scenario-id-badge">#{sc.scenario_id}</span>
                           <span className="scenario-title">{sc.title}</span>
                           {sc.triggers_alert ? (
-                            <span className="tag-alert">🔔 ALERT</span>
+                            <>
+                              <span className="tag-alert">🔔 ALERT</span>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleMute(sc.scenario_id)}
+                                title={
+                                  mutedScenarioIds.includes(sc.scenario_id)
+                                    ? "Unmute alarm for this condition"
+                                    : "Mute alarm for this condition"
+                                }
+                                style={{
+                                  marginLeft: "6px",
+                                  padding: "2px 8px",
+                                  fontSize: "11px",
+                                  fontWeight: 600,
+                                  borderRadius: "999px",
+                                  border: mutedScenarioIds.includes(sc.scenario_id)
+                                    ? "1px solid #cbd5e1"
+                                    : "1px solid #fca5a5",
+                                  background: mutedScenarioIds.includes(sc.scenario_id)
+                                    ? "#f1f5f9"
+                                    : "#fef2f2",
+                                  color: mutedScenarioIds.includes(sc.scenario_id)
+                                    ? "#475569"
+                                    : "#b91c1c",
+                                  cursor: "pointer",
+                                }}
+                              >
+                                {mutedScenarioIds.includes(sc.scenario_id)
+                                  ? "🔇 Muted"
+                                  : "🔊 Unmuted"}
+                              </button>
+                            </>
                           ) : (
                             <span className="tag-history">HISTORY</span>
                           )}

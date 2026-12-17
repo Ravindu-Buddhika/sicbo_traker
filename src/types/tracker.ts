@@ -10,6 +10,7 @@ export interface CalibrationConfig {
   grid_bottom_right: Point;
   btn_big: Point;
   btn_small: Point;
+  btn_any_triple?: Point;
   chips: Record<string, Point>;
 }
 
@@ -102,8 +103,8 @@ export const DASHBOARD_SCENARIO_GROUPS: ScenarioGroupConfig[] = [
   {
     id: "vertical-sets-and-streaks",
     title: "3-Vertical Sets & Vertical Streaks",
-    subtitle: "Scenarios #9 – #12",
-    scenarioIds: [9, 10, 11, 12],
+    subtitle: "Scenarios #9 – #12, #21",
+    scenarioIds: [21, 9, 10, 11, 12],
   },
   {
     id: "after-triple",

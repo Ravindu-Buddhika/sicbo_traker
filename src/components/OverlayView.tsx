@@ -33,12 +33,13 @@ function buildCalibrationSteps(platform: PlatformCode): CalStep[] {
     },
     { key: "btn_small", label: "3. SMALL Bet Box" },
     { key: "btn_big", label: "4. BIG Bet Box" },
+    { key: "btn_any_triple", label: "5. ANY TRIPLE Bet Box" },
   ];
 
   meta.chips.forEach((chip, idx) => {
     steps.push({
       key: String(chip),
-      label: `${idx + 5}. Chip [${formatChip(chip)}]`,
+      label: `${idx + 6}. Chip [${formatChip(chip)}]`,
       isChip: true,
     });
   });
@@ -56,6 +57,7 @@ function defaultCalibration(platform: PlatformCode): CalibrationConfig {
     grid_bottom_right: { x: 0, y: 0 },
     btn_big: { x: 0, y: 0 },
     btn_small: { x: 0, y: 0 },
+    btn_any_triple: { x: 0, y: 0 },
     chips,
   };
 }
@@ -70,6 +72,7 @@ export default function OverlayView({ platform }: OverlayProps) {
 
   const [isRunning, setIsRunning] = useState(false);
   const [selectedChip, setSelectedChip] = useState<number>(meta.defaultChip);
+  const [selectedTripleChip, setSelectedTripleChip] = useState<number>(meta.defaultChip);
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [calibratingStep, setCalibratingStep] = useState<number | null>(null);
   const [isRinging, setIsRinging] = useState(false);
@@ -117,6 +120,10 @@ export default function OverlayView({ platform }: OverlayProps) {
     invoke("set_selected_chip", { chip: selectedChip }).catch(console.error);
   }, [selectedChip]);
 
+  useEffect(() => {
+    invoke("set_selected_triple_chip", { chip: selectedTripleChip }).catch(console.error);
+  }, [selectedTripleChip]);
+
   const playRingBurst = () => {
     try {
       const ctx = new AudioContext();
@@ -135,11 +142,32 @@ export default function OverlayView({ platform }: OverlayProps) {
     }
   };
 
-  const startRinging = () => {
+  // Separate alarm sound for 3-vertical streak (Scenario #21)
+  const playVert3Burst = () => {
+    try {
+      const ctx = new AudioContext();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(660, ctx.currentTime);
+      osc.frequency.setValueAtTime(990, ctx.currentTime + 0.12);
+      osc.frequency.setValueAtTime(1320, ctx.currentTime + 0.24);
+      gain.gain.setValueAtTime(0.35, ctx.currentTime);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.42);
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const startRinging = (scenarioId?: number | null) => {
     if (ringIntervalRef.current) return;
     setIsRinging(true);
-    playRingBurst();
-    ringIntervalRef.current = window.setInterval(playRingBurst, 650);
+    const burst = scenarioId === 21 ? playVert3Burst : playRingBurst;
+    burst();
+    ringIntervalRef.current = window.setInterval(burst, 650);
   };
 
   const stopRinging = () => {
@@ -196,7 +224,7 @@ export default function OverlayView({ platform }: OverlayProps) {
       setStatus(event.payload);
       if (event.payload.alert_triggered) {
         setAlertReason(event.payload.alert_reason);
-        startRinging();
+        startRinging(event.payload.alert_scenario_id);
       }
     });
 
@@ -239,6 +267,21 @@ export default function OverlayView({ platform }: OverlayProps) {
       unlistenSession.then((f) => f());
     };
   }, [platform]);
+
+  // Prevent Space bar from triggering focused buttons (e.g. closing/navigating) when stopping alarms
+  useEffect(() => {
+    const preventSpaceButtonClick = (e: KeyboardEvent) => {
+      if (e.code !== "Space") return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      e.preventDefault();
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+    };
+    window.addEventListener("keydown", preventSpaceButtonClick, true);
+    return () => window.removeEventListener("keydown", preventSpaceButtonClick, true);
+  }, []);
 
   useEffect(() => {
     if (calibratingStep === null) return;
@@ -543,10 +586,10 @@ export default function OverlayView({ platform }: OverlayProps) {
             </div>
           </div>
 
-          {/* Chip Selector */}
+          {/* Chip Selector (SMALL / BIG) */}
           <div>
             <div style={{ fontSize: "11px", color: "#64748b", marginBottom: "6px", fontWeight: 600 }}>
-              Bet Chip (LKR):
+              Small / Big Chip (LKR):
             </div>
             <div
               className="ov-chip-grid"
@@ -568,9 +611,35 @@ export default function OverlayView({ platform }: OverlayProps) {
             </div>
           </div>
 
+          {/* Chip Selector (ANY TRIPLE) */}
+          <div>
+            <div style={{ fontSize: "11px", color: "#64748b", marginBottom: "6px", fontWeight: 600 }}>
+              Any Triple Chip (LKR):
+            </div>
+            <div
+              className="ov-chip-grid"
+              style={{ gridTemplateColumns: `repeat(${meta.chips.length}, 1fr)` }}
+            >
+              {meta.chips.map((chip) => {
+                const isSelected = selectedTripleChip === chip;
+                return (
+                  <button
+                    key={chip}
+                    className={`ov-chip-btn ${isSelected ? "selected" : ""}`}
+                    style={isSelected ? { background: "#b45309" } : undefined}
+                    onClick={() => setSelectedTripleChip(chip)}
+                  >
+                    {formatChip(chip)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div style={{ fontSize: "11px", color: "#64748b", textAlign: "center" }}>
             Hotkeys: <strong style={{ color: "#0f172a" }}>[+] BIG</strong> •{" "}
             <strong style={{ color: "#0f172a" }}>[-] SMALL</strong> •{" "}
+            <strong style={{ color: "#0f172a" }}>[*] TRIPLE</strong> •{" "}
             <strong style={{ color: "#0f172a" }}>[Space] Mute</strong>
           </div>
         </>
