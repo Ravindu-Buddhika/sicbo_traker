@@ -91,6 +91,8 @@ pub struct CalibrationConfig {
     pub grid_bottom_right: Point,
     pub btn_big: Point,
     pub btn_small: Point,
+    #[serde(default)]
+    pub btn_any_triple: Point,
     /// Map of chip denomination string (e.g. "50", "250") -> screen Point
     #[serde(default)]
     pub chips: HashMap<String, Point>,

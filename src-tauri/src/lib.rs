@@ -7,7 +7,7 @@ use enigo::{Button, Coordinate, Direction, Enigo, Mouse, Settings};
 use platform::{sample_grid, CalibrationConfig, Platform, Point};
 use scenarios::{all_definitions, ScenarioEngine};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -40,6 +40,9 @@ fn is_left_mouse_down() -> bool {
 const VK_SPACE: i32 = 0x20;
 const VK_ADD: i32 = 0x6B;
 const VK_SUBTRACT: i32 = 0x6D;
+const VK_MULTIPLY: i32 = 0x6A;
+const VK_SHIFT: i32 = 0x10;
+const VK_8: i32 = 0x38;
 const VK_OEM_PLUS: i32 = 0xBB;
 const VK_OEM_MINUS: i32 = 0xBD;
 
@@ -94,11 +97,13 @@ pub struct AppState {
     pub bet_hotkey_until: Arc<Mutex<Option<Instant>>>,
     pub session_warning_active: Arc<Mutex<bool>>,
     pub selected_chip: Arc<Mutex<i32>>,
+    pub selected_triple_chip: Arc<Mutex<i32>>,
     pub configs: Arc<Mutex<HashMap<Platform, CalibrationConfig>>>,
     pub db: Arc<Mutex<Option<Database>>>,
     pub db_error: Arc<Mutex<String>>,
     pub last_alert: Arc<Mutex<Option<ActiveAlertContext>>>,
     pub suppress_mouse_until: Arc<Mutex<Instant>>,
+    pub muted_scenarios: Arc<Mutex<HashMap<Platform, HashSet<i32>>>>,
 }
 
 fn ensure_history_window(
@@ -256,9 +261,47 @@ fn set_selected_chip(state: State<'_, AppState>, chip: i32) {
 }
 
 #[tauri::command]
+fn set_selected_triple_chip(state: State<'_, AppState>, chip: i32) {
+    let mut c = state.selected_triple_chip.lock().unwrap();
+    *c = chip;
+}
+
+#[tauri::command]
 fn dismiss_alert(state: State<'_, AppState>) {
     *state.alert_active.lock().unwrap() = false;
     *state.session_warning_active.lock().unwrap() = false;
+}
+
+#[tauri::command]
+fn get_muted_scenarios(state: State<'_, AppState>, platform: String) -> Result<Vec<i32>, String> {
+    let plat = Platform::from_str(&platform)?;
+    let guard = state.muted_scenarios.lock().unwrap();
+    let mut list: Vec<i32> = guard
+        .get(&plat)
+        .map(|s| s.iter().copied().collect())
+        .unwrap_or_default();
+    list.sort_unstable();
+    Ok(list)
+}
+
+#[tauri::command]
+fn set_scenario_muted(
+    state: State<'_, AppState>,
+    platform: String,
+    scenario_id: i32,
+    muted: bool,
+) -> Result<Vec<i32>, String> {
+    let plat = Platform::from_str(&platform)?;
+    let mut guard = state.muted_scenarios.lock().unwrap();
+    let set = guard.entry(plat).or_default();
+    if muted {
+        set.insert(scenario_id);
+    } else {
+        set.remove(&scenario_id);
+    }
+    let mut list: Vec<i32> = set.iter().copied().collect();
+    list.sort_unstable();
+    Ok(list)
 }
 
 /// Browser navigation controls.
@@ -513,10 +556,41 @@ fn execute_bet_click(
     Ok(())
 }
 
+fn execute_bet_click_point(
+    _app: &AppHandle,
+    platform: Platform,
+    cfg: &CalibrationConfig,
+    target_box: &Point,
+    box_name: &str,
+    chip_val: i32,
+) -> Result<(), String> {
+    if target_box.x == 0 && target_box.y == 0 {
+        return Err(format!("{} button not calibrated!", box_name));
+    }
+    let target_chip = cfg
+        .chip_point(chip_val)
+        .filter(|p| p.x != 0 || p.y != 0)
+        .ok_or_else(|| format!("Chip [{}] not calibrated!", chip_val))?;
+
+    let mut enigo =
+        Enigo::new(&Settings::default()).map_err(|e| format!("Mouse control error: {}", e))?;
+
+    if platform.click_chip_first() {
+        click_at(&mut enigo, target_chip.x, target_chip.y);
+        std::thread::sleep(Duration::from_millis(200));
+        click_at(&mut enigo, target_box.x, target_box.y);
+    } else {
+        click_at(&mut enigo, target_box.x, target_box.y);
+        std::thread::sleep(Duration::from_millis(200));
+        click_at(&mut enigo, target_chip.x, target_chip.y);
+    }
+
+    Ok(())
+}
+
 #[tauri::command]
 fn place_quick_bet(app: AppHandle, state: State<'_, AppState>, side: String) -> Result<(), String> {
-    let is_big = side.eq_ignore_ascii_case("BIG");
-    let side_label = if is_big { "BIG" } else { "SMALL" };
+    let side_upper = side.to_uppercase();
     *state.alert_active.lock().unwrap() = false;
     *state.bet_hotkey_until.lock().unwrap() = None;
     *state.suppress_mouse_until.lock().unwrap() = Instant::now() + Duration::from_millis(1600);
@@ -531,6 +605,16 @@ fn place_quick_bet(app: AppHandle, state: State<'_, AppState>, side: String) -> 
         .unwrap_or_default();
     let chip = *state.selected_chip.lock().unwrap();
 
+    if side_upper == "ANY TRIPLE" {
+        let triple_chip = *state.selected_triple_chip.lock().unwrap();
+        execute_bet_click_point(&app, plat, &cfg, &cfg.btn_any_triple, "ANY TRIPLE", triple_chip)?;
+        let _ = app.emit("bet-placed", "ANY TRIPLE");
+        trigger_bet_prompt(&app, &state.db, &state.last_alert, "ANY TRIPLE", triple_chip, "hotkey");
+        return Ok(());
+    }
+
+    let is_big = side_upper == "BIG";
+    let side_label = if is_big { "BIG" } else { "SMALL" };
     execute_bet_click(&app, plat, &cfg, is_big, chip)?;
     let _ = app.emit("bet-placed", side_label);
     trigger_bet_prompt(
@@ -606,6 +690,7 @@ async fn toggle_scanning(
         let configs = state.configs.clone();
         let db_arc = state.db.clone();
         let last_alert_arc = state.last_alert.clone();
+        let muted_arc = state.muted_scenarios.clone();
 
         tokio::spawn(async move {
             let mut engine = ScenarioEngine::new(target.grid_cols());
@@ -726,7 +811,14 @@ async fn toggle_scanning(
                                             let _ = app.emit("history-updated", rec);
                                         }
 
-                                        if ev.triggers_alert {
+                                        let is_muted = muted_arc
+                                            .lock()
+                                            .unwrap()
+                                            .get(&target)
+                                            .map(|s| s.contains(&ev.scenario_id))
+                                            .unwrap_or(false);
+
+                                        if ev.triggers_alert && !is_muted {
                                             alert_triggered = true;
                                             alert_reason =
                                                 format!("#{} {}", ev.scenario_id, ev.details);
@@ -798,12 +890,15 @@ pub fn run() {
     let bet_hotkey_until: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
     let session_warning_active = Arc::new(Mutex::new(false));
     let selected_chip = Arc::new(Mutex::new(50));
+    let selected_triple_chip = Arc::new(Mutex::new(50));
     let configs: Arc<Mutex<HashMap<Platform, CalibrationConfig>>> =
         Arc::new(Mutex::new(HashMap::new()));
     let db_arc = Arc::new(Mutex::new(initial_db));
     let db_error = Arc::new(Mutex::new(initial_db_err));
     let last_alert = Arc::new(Mutex::new(None));
     let suppress_mouse_until = Arc::new(Mutex::new(Instant::now()));
+    let muted_scenarios: Arc<Mutex<HashMap<Platform, HashSet<i32>>>> =
+        Arc::new(Mutex::new(HashMap::new()));
 
     // Clones for non-intercepting alert hotkey monitor thread
     let hk_platform = active_platform.clone();
@@ -812,6 +907,7 @@ pub fn run() {
     let hk_bet_until = bet_hotkey_until.clone();
     let hk_session_warn = session_warning_active.clone();
     let hk_chip = selected_chip.clone();
+    let hk_triple_chip = selected_triple_chip.clone();
     let hk_configs = configs.clone();
     let hk_db = db_arc.clone();
     let hk_last_alert = last_alert.clone();
@@ -835,11 +931,13 @@ pub fn run() {
             bet_hotkey_until,
             session_warning_active,
             selected_chip,
+            selected_triple_chip,
             configs,
             db: db_arc,
             db_error,
             last_alert,
             suppress_mouse_until,
+            muted_scenarios,
         })
         .setup(move |app| {
             let hk_app = app.handle().clone();
@@ -856,6 +954,7 @@ pub fn run() {
                 let mut was_space = false;
                 let mut was_big = false;
                 let mut was_small = false;
+                let mut was_triple = false;
 
                 loop {
                     let scanning = *hk_scanning.lock().unwrap();
@@ -875,18 +974,22 @@ pub fn run() {
                     let space_down = is_vk_down(VK_SPACE);
                     let num_big_down = is_vk_down(VK_ADD);
                     let num_small_down = is_vk_down(VK_SUBTRACT);
+                    let num_triple_down = is_vk_down(VK_MULTIPLY);
                     let eq_big_down = is_vk_down(VK_OEM_PLUS);
                     let min_small_down = is_vk_down(VK_OEM_MINUS);
+                    let shift_8_down = is_vk_down(VK_SHIFT) && is_vk_down(VK_8);
 
                     let allow_all_bet_keys = is_alert || bet_window_open;
                     let big_down = num_big_down || (allow_all_bet_keys && eq_big_down);
                     let small_down = num_small_down || (allow_all_bet_keys && min_small_down);
+                    let triple_down = num_triple_down || (allow_all_bet_keys && shift_8_down);
 
                     if !was_monitoring {
                         was_monitoring = true;
                         was_space = space_down;
                         was_big = big_down;
                         was_small = small_down;
+                        was_triple = triple_down;
                         std::thread::sleep(Duration::from_millis(30));
                         continue;
                     }
@@ -955,11 +1058,42 @@ pub fn run() {
                                 let _ = hk_app.emit("bet-error", msg);
                             }
                         }
+                    } else if triple_down && !was_triple {
+                        *hk_alert.lock().unwrap() = false;
+                        *hk_bet_until.lock().unwrap() = None;
+                        *hk_suppress.lock().unwrap() =
+                            Instant::now() + Duration::from_millis(1600);
+                        let plat = *hk_platform.lock().unwrap();
+                        let cfg = hk_configs
+                            .lock()
+                            .unwrap()
+                            .get(&plat)
+                            .cloned()
+                            .unwrap_or_default();
+                        let chip = *hk_triple_chip.lock().unwrap();
+
+                        match execute_bet_click_point(&hk_app, plat, &cfg, &cfg.btn_any_triple, "ANY TRIPLE", chip) {
+                            Ok(()) => {
+                                let _ = hk_app.emit("bet-placed", "ANY TRIPLE");
+                                trigger_bet_prompt(
+                                    &hk_app,
+                                    &hk_db,
+                                    &hk_last_alert,
+                                    "ANY TRIPLE",
+                                    chip,
+                                    "hotkey",
+                                );
+                            }
+                            Err(msg) => {
+                                let _ = hk_app.emit("bet-error", msg);
+                            }
+                        }
                     }
 
                     was_space = space_down;
                     was_big = big_down;
                     was_small = small_down;
+                    was_triple = triple_down;
                     std::thread::sleep(Duration::from_millis(30));
                 }
             });
@@ -1057,7 +1191,10 @@ pub fn run() {
             get_mouse_position,
             save_calibration,
             set_selected_chip,
+            set_selected_triple_chip,
             dismiss_alert,
+            get_muted_scenarios,
+            set_scenario_muted,
             place_quick_bet,
             toggle_scanning,
             get_db_status,

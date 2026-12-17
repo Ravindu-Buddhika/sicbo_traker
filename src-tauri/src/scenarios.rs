@@ -223,6 +223,15 @@ pub fn all_definitions() -> Vec<ScenarioDef> {
             triggers_alert: true,
             is_active: true,
         },
+        ScenarioDef {
+            id: 21,
+            code: "VERT_STREAK_3".into(),
+            title: "3x Vertical Streak".into(),
+            description: "3 consecutive identical cells vertically in the same column (separate alarm).".into(),
+            category: "Vertical Streak".into(),
+            triggers_alert: true,
+            is_active: true,
+        },
     ]
 }
 
@@ -703,10 +712,17 @@ impl ScenarioEngine {
                 }
 
                 // ----------------------------------------------------------
-                // 5. Scenarios 11 & 12: Vertical 4 Streak & 5+ Continuation
+                // 5. Scenarios 21, 11 & 12: Vertical 3 Streak, 4 Streak & 5+ Continuation
                 // ----------------------------------------------------------
-                if (curr_top_char == 'B' || curr_top_char == 'S') && curr_v_streak >= 4 {
-                    if curr_v_streak == 4 && self.vert_logged_depth < 4 {
+                if (curr_top_char == 'B' || curr_top_char == 'S') && curr_v_streak >= 3 {
+                    if curr_v_streak == 3 && self.vert_logged_depth < 3 {
+                        self.vert_logged_depth = 3;
+                        push_event(
+                            &mut events,
+                            21,
+                            format!("3x Vertical {} Streak!", side_label(curr_top_char)),
+                        );
+                    } else if curr_v_streak == 4 && self.vert_logged_depth < 4 {
                         self.vert_logged_depth = 4;
                         push_event(
                             &mut events,
